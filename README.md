@@ -42,9 +42,9 @@ Setup saves credentials and the default team to the selected configuration file.
 
 ### API-key compatibility
 
-The CLI and Go client's `WithToken` / `SetToken` send `Authorization: Bearer <key>`. Both legacy raw `lookup.secret` keys and typed `ha_ak_lookup.secret` keys work. Existing values prefixed with `Token` or `Bearer` (case-insensitive) are accepted and sent with exactly one `Bearer` prefix; empty credentials send no Authorization header.
+The CLI is built on the official [`github.com/hotaisle/hotaisle-go`](https://github.com/hotaisle/hotaisle-go) SDK and sends `Authorization: Bearer <key>`. Both legacy raw `lookup.secret` keys and typed `ha_ak_lookup.secret` keys work. Existing values prefixed with `Token` or `Bearer` (case-insensitive) are accepted and normalized before authenticating with the SDK; missing or blank credentials fail locally without sending unauthenticated requests.
 
-No credential rotation or configuration rewrite is required: saved values, `HOTAISLE_API_TOKEN`, and `setup --token-stdin` continue to work. Normalization happens only in the HTTP client. If a proxy or request fixture expected a bare credential or the legacy `Token` scheme, update it to expect `Bearer`.
+No credential rotation or configuration rewrite is required: saved values, `HOTAISLE_API_TOKEN`, and `setup --token-stdin` continue to work. Normalization happens only in memory when authenticating. If a proxy or request fixture expected a bare credential or the legacy `Token` scheme, update it to expect `Bearer`.
 
 API-key creation returns the full typed credential once; store it securely. Key-list metadata and management commands continue to use the raw lookup `prefix`, without `ha_ak_`. This CLI uses API keys, not browser access/refresh sessions.
 
@@ -142,7 +142,7 @@ Empty lists of resources, teams, members, invitations, and keys return `[]` in J
 
 An empty, `null`, malformed, or unusable resource object is an `invalid_response` error (exit 1), rather than a successful object filled with default values. Zero balances and other valid zero values remain data. Optional fields such as missing rental price quotes retain their meaningful `null` values.
 
-`team purchase-credits` returns checkout details when payment can proceed. If the API instead requests payment approval (HTTP 202), the CLI explicitly reports `approval_requested:true` in structured output and explains that credits have not been added.
+`team purchase-credits` returns Stripe Checkout details (`checkout_url` and `expires_at`). Credits are added only after payment succeeds.
 
 In JSON mode, failures emit a single JSON document to stderr and leave stdout empty:
 
@@ -198,17 +198,17 @@ The existing `Analyze (javascript-typescript)` status check is retained for comp
 ## Project Structure
 ```
 hotaisle-cli/
-├── client/           # API Client implementation (AI generated)
-├── cmd/cli/          # CLI commands and application logic
+├── cmd/cli/          # CLI commands and application logic (backed by github.com/hotaisle/hotaisle-go)
+├── cmd/release-plan/ # Release version planner
 ├── internal/         # Internal packages
-│   ├── api/          # API client
 │   ├── config/       # Configuration management
-│   └── log/          # Logging utilities
-├── test/             # Test files and fixtures
+│   ├── log/          # Logging utilities
+│   └── release/      # Release planning logic
+├── skills/           # Embedded agent skill
+├── test/             # Test helpers and fixtures
 ├── bin/              # Built binaries (generated)
 ├── dist/             # Distribution builds (generated)
 ├── package/          # OS packaging
-├── swagger.json      # Copy of our swagger file. https://admin.hotaisle.app/api/docs/swagger.json
 └── main.go           # Application entry point
 ```
 

@@ -5,9 +5,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/hotaisle/hotaisle-cli/client"
-	"github.com/hotaisle/hotaisle-cli/internal/api"
 	"github.com/hotaisle/hotaisle-cli/test"
+	"github.com/hotaisle/hotaisle-go/api"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -15,7 +14,7 @@ import (
 func TestTeamListCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockTeams := []client.UserTeam{
+	mockTeams := []api.UserTeam{
 		{
 			Handle: "team-1",
 			Name:   "Team 1",
@@ -29,14 +28,14 @@ func TestTeamListCommand_Success(t *testing.T) {
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/", http.MethodGet, 200, mockTeams)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, teamCommands, "list", nil)
 	assert.NoError(t, err)
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result []client.UserTeam
+	var result []api.UserTeam
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 	assert.Len(t, result, 2)
@@ -46,14 +45,14 @@ func TestTeamListCommand_Success(t *testing.T) {
 func TestTeamCreateCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockTeam := &client.UserTeamWithMembers{
+	mockTeam := &api.UserTeamWithMembers{
 		Handle:      "new-team",
 		Name:        "New Team",
 		Description: "A new team",
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/", http.MethodPost, 200, mockTeam)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"handle": "new-team",
@@ -64,7 +63,7 @@ func TestTeamCreateCommand_Success(t *testing.T) {
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.UserTeamWithMembers
+	var result api.UserTeamWithMembers
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 	assert.Equal(t, "new-team", result.Handle)
@@ -73,16 +72,16 @@ func TestTeamCreateCommand_Success(t *testing.T) {
 func TestTeamGetCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockTeam := &client.UserTeamDetails{
+	mockTeam := &api.UserTeamDetails{
 		Handle: "test-team",
 		Name:   "Test Team",
-		Members: []client.TeamMember{
+		Members: []api.TeamMember{
 			{Name: "User 1", Email: "user1@example.com"},
 		},
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/", http.MethodGet, 200, mockTeam)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"handle": "test-team",
@@ -92,7 +91,7 @@ func TestTeamGetCommand_Success(t *testing.T) {
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.UserTeamDetails
+	var result api.UserTeamDetails
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 	assert.Equal(t, "test-team", result.Handle)
@@ -102,7 +101,7 @@ func TestTeamGetCommand_Success(t *testing.T) {
 func TestTeamBalanceCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockBalance := &client.BalanceInfo{
+	mockBalance := &api.BalanceInfo{
 		AvailableBalance:     1000,
 		HourlyRate:           10,
 		BareMetalServerCount: 2,
@@ -110,7 +109,7 @@ func TestTeamBalanceCommand_Success(t *testing.T) {
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/balance/", http.MethodGet, 200, mockBalance)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"handle": "test-team",
@@ -120,19 +119,19 @@ func TestTeamBalanceCommand_Success(t *testing.T) {
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.BalanceInfo
+	var result api.BalanceInfo
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 	assert.Equal(t, int64(1000), result.AvailableBalance)
-	assert.Equal(t, int64(2), result.BareMetalServerCount)
-	assert.Equal(t, int64(3), result.VirtualMachineCount)
+	assert.Equal(t, 2, result.BareMetalServerCount)
+	assert.Equal(t, 3, result.VirtualMachineCount)
 }
 
 func TestTeamMembersInviteCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/members/invitations/", http.MethodPost, 200, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"handle": "test-team",
@@ -152,7 +151,7 @@ func TestTeamMembersRemoveCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/members/user@example.com/", http.MethodDelete, 200, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"handle": "test-team",

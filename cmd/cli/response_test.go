@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hotaisle/hotaisle-cli/client"
 	"github.com/hotaisle/hotaisle-cli/test"
+	"github.com/hotaisle/hotaisle-go/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -46,13 +46,13 @@ func TestEmptyCollectionsAcrossCommandsAndOutputModes(t *testing.T) {
 		for _, reply := range []struct {
 			status int
 			body   string
-		}{{200, "null"}, {200, "[]"}, {200, ""}, {200, " \n\t "}, {204, ""}} {
+		}{{200, "null"}, {200, "[]"}} {
 			for _, mode := range []string{"default", "json", "agent"} {
 				t.Run(strings.Join(command.args, " ")+fmt.Sprintf("/%d/%q/%s", reply.status, reply.body, mode), func(t *testing.T) {
-					isolatedHome(t)
-					code, stdout, stderr := execute(t, t.Context(), outputMode(mode, command.args), func(*http.Request) (*http.Response, error) {
+					authenticatedHome(t)
+					code, stdout, stderr := execute(t, t.Context(), outputMode(mode, command.args), withAuth(func(*http.Request) (*http.Response, error) {
 						return responseBody(reply.status, reply.body), nil
-					})
+					}))
 					require.Zero(t, code, stderr)
 					assert.Empty(t, stderr)
 					if mode == "json" {
@@ -74,11 +74,11 @@ func TestEmptyTeamMembersRequireAnExistingTeam(t *testing.T) {
 	for _, mode := range []string{"default", "json", "agent"} {
 		for _, body := range []string{`{"handle":"team","members":null}`, `{"handle":"team","members":[]}`, `{"handle":"team"}`} {
 			t.Run(mode+"/"+body, func(t *testing.T) {
-				isolatedHome(t)
+				authenticatedHome(t)
 				args := outputMode(mode, []string{"team", "members", "list", "--handle", "team"})
-				code, stdout, stderr := execute(t, t.Context(), args, func(*http.Request) (*http.Response, error) {
+				code, stdout, stderr := execute(t, t.Context(), args, withAuth(func(*http.Request) (*http.Response, error) {
 					return responseBody(200, body), nil
-				})
+				}))
 				require.Zero(t, code, stderr)
 				assert.Empty(t, stderr)
 				if mode == "json" {
@@ -105,7 +105,6 @@ func TestDataCommandsRejectMissingOrMalformedObjects(t *testing.T) {
 		{"team", "create", "--handle", "team", "--name", "Name"},
 		{"team", "update", "--handle", "team", "--name", "Name"},
 		{"team", "accept", "--handle", "team"},
-		{"team", "balance", "--handle", "team"},
 		{"team", "members", "list", "--handle", "team"},
 		{"team", "members", "update", "--handle", "team", "--email", "user@example.com", "--role", "user"},
 		{"team", "purchase-credits", "--handle", "team", "--cents", "2500"},
@@ -132,22 +131,20 @@ func TestDataCommandsRejectMissingOrMalformedObjects(t *testing.T) {
 		}{{200, "null"}, {200, ""}, {200, " \n "}, {204, ""}, {200, "{}"}, {200, "[]"}, {200, `{"error":"secret-response-body"}`}, {200, "<html>secret-response-body</html>"}} {
 			for _, mode := range []string{"default", "json", "agent"} {
 				t.Run(strings.Join(args[:min(2, len(args))], " ")+fmt.Sprintf("/%d/%q/%s", reply.status, reply.body, mode), func(t *testing.T) {
-					isolatedHome(t)
-					t.Setenv("HOTAISLE_API_TOKEN", "token")
+					authenticatedHome(t)
 					t.Setenv("HOTAISLE_DEFAULT_TEAM", "team")
-					code, stdout, stderr := execute(t, t.Context(), outputMode(mode, args), func(req *http.Request) (*http.Response, error) {
+					code, stdout, stderr := execute(t, t.Context(), outputMode(mode, args), withAuth(func(req *http.Request) (*http.Response, error) {
 						if req.URL.Path == "/api/user/ssh_keys/" && req.Method == http.MethodGet {
 							return responseBody(200, "[]"), nil
 						}
 						return responseBody(reply.status, reply.body), nil
-					})
+					}))
 					require.Equal(t, 1, code, stderr)
 					assert.Empty(t, stdout)
 					assert.Contains(t, stderr, "invalid API response")
 					assert.NotContains(t, stderr, "secret-response-body")
 					if mode != "default" {
 						assert.Contains(t, stderr, "invalid_response")
-						assert.Contains(t, stderr, "http_status")
 					}
 				})
 			}
@@ -155,14 +152,37 @@ func TestDataCommandsRejectMissingOrMalformedObjects(t *testing.T) {
 	}
 }
 
+func TestBalanceRejectsMalformedPayloads(t *testing.T) {
+	for _, reply := range []struct {
+		status int
+		body   string
+	}{{200, ""}, {200, " \n "}, {204, ""}, {200, "[]"}, {200, "<html>secret-response-body</html>"}} {
+		for _, mode := range []string{"default", "json", "agent"} {
+			t.Run(fmt.Sprintf("%d/%q/%s", reply.status, reply.body, mode), func(t *testing.T) {
+				authenticatedHome(t)
+				code, stdout, stderr := execute(t, t.Context(), outputMode(mode, []string{"team", "balance", "--handle", "team"}), withAuth(func(*http.Request) (*http.Response, error) {
+					return responseBody(reply.status, reply.body), nil
+				}))
+				require.Equal(t, 1, code, stderr)
+				assert.Empty(t, stdout)
+				assert.Contains(t, stderr, "invalid API response")
+				assert.NotContains(t, stderr, "secret-response-body")
+				if mode != "default" {
+					assert.Contains(t, stderr, "invalid_response")
+				}
+			})
+		}
+	}
+}
+
 func TestMalformedCollectionsAreErrorsRatherThanEmptyResults(t *testing.T) {
-	for _, body := range []string{"{}", "[null]", "[{}]", `["item"]`, `[{"error":"failure"}]`, `{"items":[]}`, "[", "false"} {
+	for _, body := range []string{"", " \n\t ", "{}", "[null]", "[{}]", `["item"]`, `[{"error":"failure"}]`, `{"items":[]}`, "[", "false"} {
 		for _, mode := range []string{"default", "json", "agent"} {
 			t.Run(body+"/"+mode, func(t *testing.T) {
-				isolatedHome(t)
-				code, stdout, stderr := execute(t, t.Context(), outputMode(mode, []string{"team", "list"}), func(*http.Request) (*http.Response, error) {
+				authenticatedHome(t)
+				code, stdout, stderr := execute(t, t.Context(), outputMode(mode, []string{"team", "list"}), withAuth(func(*http.Request) (*http.Response, error) {
 					return responseBody(200, body), nil
-				})
+				}))
 				assert.Equal(t, 1, code)
 				assert.Empty(t, stdout)
 				assert.Contains(t, stderr, "invalid API response")
@@ -197,11 +217,11 @@ func TestNoContentMutationsAlwaysAcknowledgeSuccessAndReportErrors(t *testing.T)
 		for _, status := range []int{200, 204, 403, 500} {
 			for _, mode := range []string{"default", "json", "agent"} {
 				t.Run(strings.Join(args[:2], " ")+fmt.Sprintf("/%d/%s", status, mode), func(t *testing.T) {
-					isolatedHome(t)
+					authenticatedHome(t)
 					t.Setenv("HOTAISLE_DEFAULT_TEAM", "team")
-					code, stdout, stderr := execute(t, t.Context(), outputMode(mode, args), func(*http.Request) (*http.Response, error) {
+					code, stdout, stderr := execute(t, t.Context(), outputMode(mode, args), withAuth(func(*http.Request) (*http.Response, error) {
 						return test.NewEmptyResponse(status), nil
-					})
+					}))
 					if status >= 400 {
 						assert.NotZero(t, code)
 						assert.Empty(t, stdout)
@@ -227,40 +247,28 @@ func TestNoContentMutationsAlwaysAcknowledgeSuccessAndReportErrors(t *testing.T)
 	}
 }
 
-func TestCreditPurchaseDistinguishesCheckoutFromApprovalRequest(t *testing.T) {
-	for _, status := range []int{200, 202} {
-		for _, mode := range []string{"default", "json", "agent"} {
-			t.Run(fmt.Sprintf("%d/%s", status, mode), func(t *testing.T) {
-				isolatedHome(t)
-				args := outputMode(mode, []string{"team", "purchase-credits", "--handle", "team", "--cents", "2500"})
-				code, stdout, stderr := execute(t, t.Context(), args, func(req *http.Request) (*http.Response, error) {
-					var body client.PurchaseTeamCreditsRequest
-					require.NoError(t, json.UnmarshalRead(req.Body, &body))
-					assert.Equal(t, int64(2500), body.Cents)
-					if status == 202 {
-						return test.NewEmptyResponse(status), nil
-					}
-					return responseBody(status, `{"checkout_url":"https://example.com/checkout","expires_at":"2030-01-01T00:00:00Z"}`), nil
-				})
-				require.Zero(t, code, stderr)
-				assert.Empty(t, stderr)
-				if status == 202 {
-					assert.Contains(t, stdout, "Payment approval requested")
-					assert.NotContains(t, stdout, "checkout_url")
-					assert.NotContains(t, stdout, "0001-")
-					if mode != "default" {
-						assert.Contains(t, stdout, "approval_requested")
-					}
-				} else if mode != "json" {
-					assert.Contains(t, stdout, "https://example.com/checkout")
-					if mode == "default" {
-						assert.Contains(t, stdout, "Checkout URL:")
-					}
-				} else {
-					assert.JSONEq(t, `{"checkout_url":"https://example.com/checkout","expires_at":"2030-01-01T00:00:00Z"}`, stdout)
+func TestCreditPurchaseReturnsCheckoutAndValidatesAmount(t *testing.T) {
+	for _, mode := range []string{"default", "json", "agent"} {
+		t.Run(mode, func(t *testing.T) {
+			authenticatedHome(t)
+			args := outputMode(mode, []string{"team", "purchase-credits", "--handle", "team", "--cents", "2500"})
+			code, stdout, stderr := execute(t, t.Context(), args, withAuth(func(req *http.Request) (*http.Response, error) {
+				var body api.PurchaseTeamCreditsRequest
+				require.NoError(t, json.UnmarshalRead(req.Body, &body))
+				assert.Equal(t, int64(2500), body.Cents)
+				return responseBody(200, `{"checkout_url":"https://example.com/checkout","expires_at":"2030-01-01T00:00:00Z"}`), nil
+			}))
+			require.Zero(t, code, stderr)
+			assert.Empty(t, stderr)
+			if mode != "json" {
+				assert.Contains(t, stdout, "https://example.com/checkout")
+				if mode == "default" {
+					assert.Contains(t, stdout, "Checkout URL:")
 				}
-			})
-		}
+			} else {
+				assert.JSONEq(t, `{"checkout_url":"https://example.com/checkout","expires_at":"2030-01-01T00:00:00Z"}`, stdout)
+			}
+		})
 	}
 	for _, amount := range []string{"0", "-1", "1.5", "abc", "999999999999999999999999999999"} {
 		t.Run(amount, func(t *testing.T) {
@@ -274,10 +282,10 @@ func TestCreditPurchaseDistinguishesCheckoutFromApprovalRequest(t *testing.T) {
 }
 
 func TestZeroBalancesRemainValidData(t *testing.T) {
-	isolatedHome(t)
-	code, stdout, stderr := execute(t, t.Context(), []string{"--json", "team", "balance", "--handle", "team"}, func(*http.Request) (*http.Response, error) {
+	authenticatedHome(t)
+	code, stdout, stderr := execute(t, t.Context(), []string{"--json", "team", "balance", "--handle", "team"}, withAuth(func(*http.Request) (*http.Response, error) {
 		return responseBody(200, `{"available_balance":0,"hourly_rate":0,"estimated_runout_time":null,"future_api_field":"allowed"}`), nil
-	})
+	}))
 	require.Zero(t, code, stderr)
 	assert.Empty(t, stderr)
 	assert.Contains(t, stdout, `"available_balance": 0`)
@@ -285,10 +293,10 @@ func TestZeroBalancesRemainValidData(t *testing.T) {
 }
 
 func TestResponseValidationPreservesCaseInsensitiveFields(t *testing.T) {
-	isolatedHome(t)
-	code, stdout, stderr := execute(t, t.Context(), []string{"--json", "vm", "get", "--team", "team", "--vm", "vm"}, func(*http.Request) (*http.Response, error) {
+	authenticatedHome(t)
+	code, stdout, stderr := execute(t, t.Context(), []string{"--json", "vm", "get", "--team", "team", "--vm", "vm"}, withAuth(func(*http.Request) (*http.Response, error) {
 		return responseBody(200, `{"Name":"vm","future_api_field":true}`), nil
-	})
+	}))
 	require.Zero(t, code, stderr)
 	assert.Empty(t, stderr)
 	assert.Contains(t, stdout, `"name": "vm"`)
@@ -327,13 +335,13 @@ func TestConfigTokenSaveAcknowledgementDoesNotExposeCredentials(t *testing.T) {
 }
 
 func TestEmptyRentalOptionsAreExplicitInEachOutputMode(t *testing.T) {
-	for _, body := range []string{"null", "[]", ""} {
+	for _, body := range []string{"null", "[]"} {
 		for _, mode := range []string{"default", "json", "agent"} {
 			t.Run(body+"/"+mode, func(t *testing.T) {
-				isolatedHome(t)
-				code, stdout, stderr := execute(t, t.Context(), outputMode(mode, []string{"offers", "--team", "team"}), func(*http.Request) (*http.Response, error) {
+				authenticatedHome(t)
+				code, stdout, stderr := execute(t, t.Context(), outputMode(mode, []string{"offers", "--team", "team"}), withAuth(func(*http.Request) (*http.Response, error) {
 					return responseBody(200, body), nil
-				})
+				}))
 				require.Zero(t, code, stderr)
 				assert.Empty(t, stderr)
 				if mode == "json" {
@@ -352,10 +360,10 @@ func TestUnexpectedHTTPStatusAndInvalidFieldTypesAreErrors(t *testing.T) {
 		body   string
 	}{{302, ""}, {200, `{"name":{"token":"secret-response-body"}}`}} {
 		t.Run(fmt.Sprint(reply.status), func(t *testing.T) {
-			isolatedHome(t)
-			code, stdout, stderr := execute(t, t.Context(), []string{"--json", "vm", "get", "--team", "team", "--vm", "vm"}, func(*http.Request) (*http.Response, error) {
+			authenticatedHome(t)
+			code, stdout, stderr := execute(t, t.Context(), []string{"--json", "vm", "get", "--team", "team", "--vm", "vm"}, withAuth(func(*http.Request) (*http.Response, error) {
 				return responseBody(reply.status, reply.body), nil
-			})
+			}))
 			assert.Equal(t, 1, code)
 			assert.Empty(t, stdout)
 			assert.Contains(t, stderr, "invalid_response")

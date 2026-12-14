@@ -6,23 +6,23 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hotaisle/hotaisle-cli/client"
+	"github.com/hotaisle/hotaisle-go/api"
 	"github.com/urfave/cli/v3"
 )
 
 const noRentalOptionsMessage = "No rental options are currently available for this team. Please try again later."
 
 type rentalOption struct {
-	Kind                      string        `json:"kind"`
-	GPURequirement            string        `json:"gpu_requirement"`
-	GPUs                      []client.GPUs `json:"gpus"`
-	QuantityAvailable         int64         `json:"quantity_available"`
-	CPUCores                  *uint64       `json:"cpu_cores"`
-	RAMBytes                  *uint64       `json:"ram_bytes"`
-	DiskBytes                 *uint64       `json:"disk_bytes"`
-	HourlyPriceCents          *int64        `json:"hourly_price_cents"`
-	MinimumReservationMinutes int64         `json:"minimum_reservation_minutes"`
-	Specs                     any           `json:"specs"`
+	Kind                      string      `json:"kind"`
+	GPURequirement            string      `json:"gpu_requirement"`
+	GPUs                      []*api.GPUs `json:"gpus"`
+	QuantityAvailable         int64       `json:"quantity_available"`
+	CPUCores                  *uint64     `json:"cpu_cores"`
+	RAMBytes                  *uint64     `json:"ram_bytes"`
+	DiskBytes                 *uint64     `json:"disk_bytes"`
+	HourlyPriceCents          *int64      `json:"hourly_price_cents"`
+	MinimumReservationMinutes int64       `json:"minimum_reservation_minutes"`
+	Specs                     any         `json:"specs"`
 }
 
 func newCommandRentals(app *App) *cli.Command {
@@ -40,9 +40,12 @@ func newCommandRentals(app *App) *cli.Command {
 	}
 }
 
-func gpuRequirement(gpus []client.GPUs) string {
+func gpuRequirement(gpus []*api.GPUs) string {
 	parts := make([]string, 0, len(gpus))
 	for _, gpu := range gpus {
+		if gpu == nil {
+			continue
+		}
 		model := gpu.Model
 		if model == "" {
 			model = "unspecified GPU"
@@ -63,6 +66,13 @@ func quotedPrice(cents int64) *int64 {
 	return new(cents)
 }
 
+func optionalSpecUint(value uint64) *uint64 {
+	if value == 0 {
+		return nil
+	}
+	return new(value)
+}
+
 func (app *App) listRentals(ctx context.Context, cmd *cli.Command) error {
 	kind := cmd.String("kind")
 	if kind != "all" && kind != "vm" && kind != "bm" {
@@ -72,30 +82,42 @@ func (app *App) listRentals(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
+	session, err := app.authenticate(ctx)
+	if err != nil {
+		return err
+	}
 	options := []rentalOption{}
 	if kind != "bm" {
-		available, err := app.Client.Api.VirtualMachines().GetAvailable(ctx, team)
+		available, err := session.ListAvailableVirtualMachines(ctx, team)
 		if err != nil {
 			return err
 		}
-		for _, vm := range available {
+		unwrapped, err := unwrapAvailableVMs(available)
+		if err != nil {
+			return err
+		}
+		for _, vm := range unwrapped {
 			options = append(options, rentalOption{
 				Kind: "vm", GPURequirement: gpuRequirement(vm.Specs.GPUs), GPUs: vm.Specs.GPUs,
-				QuantityAvailable: vm.Quantity, CPUCores: vm.Specs.CPUCores, RAMBytes: vm.Specs.RAMCapacity, DiskBytes: vm.Specs.DiskCapacity,
-				HourlyPriceCents: quotedPrice(vm.OnDemandPrice), MinimumReservationMinutes: vm.MinimumReservationMinutes, Specs: vm.Specs,
+				QuantityAvailable: int64(vm.Quantity), CPUCores: optionalSpecUint(vm.Specs.CPUCores), RAMBytes: optionalSpecUint(vm.Specs.RAMCapacity), DiskBytes: optionalSpecUint(vm.Specs.DiskCapacity),
+				HourlyPriceCents: quotedPrice(vm.OnDemandPrice), MinimumReservationMinutes: int64(vm.MinimumReservationMinutes), Specs: vm.Specs,
 			})
 		}
 	}
 	if kind != "vm" {
-		available, err := app.Client.Api.BareMetal().GetAvailable(ctx, team)
+		available, err := session.ListAvailableBareMetalServers(ctx, team)
 		if err != nil {
 			return err
 		}
-		for _, server := range available {
+		unwrapped, err := unwrapAvailableBMs(available)
+		if err != nil {
+			return err
+		}
+		for _, server := range unwrapped {
 			options = append(options, rentalOption{
 				Kind: "bm", GPURequirement: gpuRequirement(server.Specs.GPUs), GPUs: server.Specs.GPUs,
-				QuantityAvailable: server.Quantity, CPUCores: new(server.Specs.CPUCores), RAMBytes: new(server.Specs.RAMCapacity), DiskBytes: new(server.Specs.DiskCapacity),
-				HourlyPriceCents: quotedPrice(server.OnDemandPrice), MinimumReservationMinutes: server.MinimumReservationMinutes, Specs: server.Specs,
+				QuantityAvailable: int64(server.Quantity), CPUCores: new(server.Specs.CPUCores), RAMBytes: new(server.Specs.RAMCapacity), DiskBytes: new(server.Specs.DiskCapacity),
+				HourlyPriceCents: quotedPrice(server.OnDemandPrice), MinimumReservationMinutes: int64(server.MinimumReservationMinutes), Specs: server.Specs,
 			})
 		}
 	}

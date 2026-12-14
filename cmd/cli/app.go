@@ -10,10 +10,10 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/hotaisle/hotaisle-cli/client"
-	"github.com/hotaisle/hotaisle-cli/internal/api"
 	"github.com/hotaisle/hotaisle-cli/internal/config"
 	"github.com/hotaisle/hotaisle-cli/internal/log"
+	"github.com/hotaisle/hotaisle-go"
+	"github.com/hotaisle/hotaisle-go/api"
 
 	"github.com/urfave/cli/v3"
 )
@@ -30,8 +30,8 @@ func Run() {
 }
 
 // Execute runs a command with explicit output streams and reports its exit code.
-// Client options allow embedding the CLI with a custom HTTP transport.
-func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, opts ...client.Option) int {
+// Client options allow embedding the CLI with a custom HTTP transport or base URL.
+func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, opts ...hotaisle.Option) int {
 	cmd := NewCommand(opts...)
 	cmd.Writer, cmd.ErrWriter = stdout, stderr
 	if err := cmd.Run(ctx, args); err != nil {
@@ -41,17 +41,23 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer, opts 
 }
 
 // NewCommand constructs a CLI without reading credentials or writing files.
-func NewCommand(opts ...client.Option) *cli.Command {
-	app, _ := makeApp()
-	app.Client = api.NewClient("", Version, opts...)
+func NewCommand(opts ...hotaisle.Option) *cli.Command {
+	app, err := makeApp(opts...)
+	if err != nil {
+		app.clientErr = err
+	}
 	addHelpCommands(app.AppCli)
 	return app.AppCli
 }
 
 type App struct {
-	AppCli *cli.Command
-	Config *config.Config
-	Client *api.Client
+	AppCli    *cli.Command
+	Config    *config.Config
+	Client    *hotaisle.Client
+	clientErr error
+
+	session      *hotaisle.Session
+	sessionToken api.APIToken
 }
 
 func makeCommands(app *App) []*cli.Command {
@@ -72,11 +78,13 @@ func makeCommands(app *App) []*cli.Command {
 	}
 }
 
-func makeApp() (*App, error) {
-	app := &App{}
-
-	app.Config = config.NewConfig()
-	app.Client = api.NewClient(app.Config.ApiToken, Version)
+func makeApp(opts ...hotaisle.Option) (*App, error) {
+	app := &App{
+		Config: config.NewConfig(),
+	}
+	sdkClient, clientErr := newSDKClient(Version, opts...)
+	app.Client = sdkClient
+	app.clientErr = clientErr
 
 	app.AppCli = &cli.Command{
 		Usage:       "Manage Hot Aisle resources from your terminal.",
@@ -103,13 +111,16 @@ func makeApp() (*App, error) {
 				return ctx, problem("configuration", "Check --config-file or HOTAISLE_CONFIG_FILE; help works without a valid config.", err)
 			}
 			app.Config = cfg
-			app.Client.Api.SetToken(app.token())
 			if structuredOutput(cmd) {
 				slog.SetDefault(slog.New(slog.NewJSONHandler(cmd.ErrWriter, &slog.HandlerOptions{Level: slog.LevelError})))
 			} else if err := setupLogging(cfg.LogLevel); err != nil {
 				return ctx, err
 			}
 			return ctx, nil
+		},
+		After: func(ctx context.Context, _ *cli.Command) error {
+			app.closeSession(ctx)
+			return nil
 		},
 		ExitErrHandler: func(context.Context, *cli.Command, error) {},
 		OnUsageError:   usageError,
@@ -127,7 +138,7 @@ func makeApp() (*App, error) {
 		Commands: makeCommands(app),
 	}
 
-	return app, nil
+	return app, clientErr
 }
 
 func localDocumentation(root *cli.Command) bool {
@@ -179,6 +190,9 @@ func (app *App) token() string {
 	if token := strings.TrimSpace(os.Getenv("HOTAISLE_API_TOKEN")); token != "" {
 		return token
 	}
+	if app.Config == nil {
+		return ""
+	}
 	return app.Config.ApiToken
 }
 
@@ -186,7 +200,51 @@ func (app *App) defaultTeam() string {
 	if team := strings.TrimSpace(os.Getenv("HOTAISLE_DEFAULT_TEAM")); team != "" {
 		return team
 	}
+	if app.Config == nil {
+		return ""
+	}
 	return app.Config.DefaultTeam
+}
+
+func (app *App) authenticate(ctx context.Context) (*hotaisle.Session, error) {
+	return app.authenticateWithToken(ctx, app.token())
+}
+
+func (app *App) authenticateWithToken(ctx context.Context, rawToken string) (*hotaisle.Session, error) {
+	if app.clientErr != nil {
+		return nil, problem("configuration", "Check the API client configuration.", app.clientErr)
+	}
+	if app.Client == nil {
+		sdkClient, err := newSDKClient(Version)
+		if err != nil {
+			return nil, problem("configuration", "Check the API client configuration.", err)
+		}
+		app.Client = sdkClient
+	}
+	token := normalizeAPIToken(rawToken)
+	if token == "" {
+		return nil, missingToken()
+	}
+	if app.session != nil && app.sessionToken == token {
+		return app.session, nil
+	}
+	app.closeSession(ctx)
+	session, err := app.Client.AuthenticateAPIKey(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	app.session = session
+	app.sessionToken = token
+	return session, nil
+}
+
+func (app *App) closeSession(ctx context.Context) {
+	if app.session == nil {
+		return
+	}
+	_ = app.session.End(ctx)
+	app.session = nil
+	app.sessionToken = ""
 }
 
 // setupLogging initializes the logging configuration

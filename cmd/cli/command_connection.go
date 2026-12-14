@@ -11,7 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hotaisle/hotaisle-cli/client"
+	"github.com/hotaisle/hotaisle-go"
+	"github.com/hotaisle/hotaisle-go/api"
 	"github.com/urfave/cli/v3"
 )
 
@@ -61,17 +62,24 @@ func newCommandVMWait(app *App) *cli.Command {
 	}
 }
 
-func (app *App) waitForVM(ctx context.Context, team, name, target string, interval time.Duration) (*client.VirtualMachineState, error) {
+func (app *App) waitForVM(ctx context.Context, team, name, target string, interval time.Duration) (*api.VirtualMachineState, error) {
+	session, err := app.authenticate(ctx)
+	if err != nil {
+		return nil, err
+	}
 	ticks := time.Tick(interval)
 	last := "not checked"
 	for {
-		state, err := app.Client.Api.VirtualMachines().GetState(ctx, team, name)
+		state, err := session.GetVirtualMachineState(ctx, team, name)
 		if err != nil {
 			return nil, fmt.Errorf("waiting for VM %s (last state: %s): %w", name, last, err)
 		}
+		if err := validateVMState(state.VirtualMachineState); err != nil {
+			return nil, err
+		}
 		last = state.State
 		if strings.EqualFold(last, target) {
-			return state, nil
+			return &state.VirtualMachineState, nil
 		}
 		switch strings.ToLower(last) {
 		case "crashed", "failed", "error", "shut off", "shutdown":
@@ -149,37 +157,48 @@ type sshConnection struct {
 	Argv []string `json:"argv"`
 }
 
-func connectionFor(access *client.ExternalService, user string) (*sshConnection, error) {
+func connectionFor(access *api.ExternalService, user string) (*sshConnection, error) {
 	if access == nil {
 		return nil, problem("resource_state", "Register a key with hotaisle ssh-keys add and check instance readiness.", errors.New("SSH connection details are not available yet"))
 	}
 	host := access.DNSName
-	if host == "" {
-		host = access.IPAddress
+	if host == "" && access.IPAddress.IsValid() {
+		host = access.IPAddress.String()
 	}
 	if (!sshHost.MatchString(host) && net.ParseIP(host) == nil) || access.Port < 1 || access.Port > 65535 || !sshUser.MatchString(user) {
 		return nil, invalid("invalid SSH host, port, or user; inspect the resource's ssh_access field")
 	}
-	return &sshConnection{host, access.Port, user, []string{"ssh", "-p", strconv.FormatInt(access.Port, 10), "--", user + "@" + host}}, nil
+	port := int64(access.Port)
+	return &sshConnection{host, port, user, []string{"ssh", "-p", strconv.Itoa(access.Port), "--", user + "@" + host}}, nil
 }
 
-func (app *App) sshAccess(ctx context.Context, team, name string, bareMetal bool) (*client.ExternalService, error) {
+func sshAccess(ctx context.Context, session *hotaisle.Session, team, name string, bareMetal bool) (*api.ExternalService, error) {
 	if bareMetal {
-		server, err := app.Client.Api.BareMetal().Get(ctx, team, name)
+		server, err := session.GetBareMetalServer(ctx, team, name)
 		if err != nil {
+			return nil, err
+		}
+		if err := validateBMDetails(server.BareMetalServerDetails); err != nil {
 			return nil, err
 		}
 		return server.SSHAccess, nil
 	}
-	vm, err := app.Client.Api.VirtualMachines().Get(ctx, team, name)
+	vm, err := session.GetVirtualMachine(ctx, team, name)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateVMDetails(vm.VirtualMachineDetails); err != nil {
 		return nil, err
 	}
 	return vm.SSHAccess, nil
 }
 
 func (app *App) printSSH(ctx context.Context, cmd *cli.Command, team, name string, bareMetal bool) error {
-	access, err := app.sshAccess(ctx, team, name, bareMetal)
+	session, err := app.authenticate(ctx)
+	if err != nil {
+		return err
+	}
+	access, err := sshAccess(ctx, session, team, name, bareMetal)
 	if err != nil {
 		return err
 	}

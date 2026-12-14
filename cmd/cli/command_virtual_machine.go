@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/hotaisle/hotaisle-cli/client"
+	"github.com/hotaisle/hotaisle-go/api"
 
 	"github.com/urfave/cli/v3"
 )
@@ -21,11 +21,19 @@ var virtualMachineCommands = commandDef{
 				{Name: "team", Usage: "Team handle", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				vms, err := app.Client.Api.VirtualMachines().List(ctx, cmd.String("team"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printList(vms, fmt.Sprintf("No virtual machines were found for team %q.", cmd.String("team")), cmd.String("team"))
+				vms, err := session.ListVirtualMachines(ctx, cmd.String("team"))
+				if err != nil {
+					return err
+				}
+				unwrapped, err := unwrapVMDetails(vms)
+				if err != nil {
+					return err
+				}
+				return app.printList(unwrapped, fmt.Sprintf("No virtual machines were found for team %q.", cmd.String("team")), cmd.String("team"))
 			},
 		},
 		{
@@ -36,11 +44,18 @@ var virtualMachineCommands = commandDef{
 				{Name: "vm", Usage: "VM name", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				vm, err := app.Client.Api.VirtualMachines().Get(ctx, cmd.String("team"), cmd.String("vm"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printResult(vm)
+				vm, err := session.GetVirtualMachine(ctx, cmd.String("team"), cmd.String("vm"))
+				if err != nil {
+					return err
+				}
+				if err := validateVMDetails(vm.VirtualMachineDetails); err != nil {
+					return err
+				}
+				return app.printResult(vm.VirtualMachineDetails)
 			},
 		},
 		{
@@ -56,15 +71,19 @@ var virtualMachineCommands = commandDef{
 				{Name: "user-data-url", Usage: "URL for cloud-init user data"},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				var req client.VMProvisionRequest
-				req.UserDataURL = cmd.String("user-data-url")
+				var req api.VMProvisionRequest
+				hasSpec := false
+				if userDataURL := cmd.String("user-data-url"); userDataURL != "" {
+					req.UserDataURL = new(userDataURL)
+				}
 
 				if cpuCoresStr := cmd.String("cpu-cores"); cpuCoresStr != "" {
 					cpuCores, err := strconv.ParseUint(cpuCoresStr, 10, 64)
 					if err != nil {
 						return fmt.Errorf("invalid cpu-cores: %w", err)
 					}
-					req.CPUCores = &cpuCores
+					req.CPUCores = cpuCores
+					hasSpec = true
 				}
 
 				if ramGBStr := cmd.String("ram-gb"); ramGBStr != "" {
@@ -72,7 +91,8 @@ var virtualMachineCommands = commandDef{
 					if err != nil {
 						return fmt.Errorf("invalid ram-gb: %w", err)
 					}
-					req.RAMCapacity = &ramGB
+					req.RAMCapacity = ramGB
+					hasSpec = true
 				}
 
 				if diskGBStr := cmd.String("disk-gb"); diskGBStr != "" {
@@ -80,33 +100,42 @@ var virtualMachineCommands = commandDef{
 					if err != nil {
 						return fmt.Errorf("invalid disk-gb: %w", err)
 					}
-					req.DiskCapacity = &diskGB
+					req.DiskCapacity = diskGB
+					hasSpec = true
 				}
 
 				if gpuModel := cmd.String("gpu-model"); gpuModel != "" {
 					gpuCountStr := cmd.String("gpu-count")
 					if gpuCountStr == "" {
-						return fmt.Errorf("gpu-count is required when gpu-model is specified")
+						return invalid("gpu-count is required when gpu-model is specified")
 					}
 					gpuCount, err := strconv.ParseUint(gpuCountStr, 10, 64)
 					if err != nil {
 						return fmt.Errorf("invalid gpu-count: %w", err)
 					}
-					req.GPUs = []client.GPUs{{
+					req.GPUs = []*api.GPUs{{
 						Model: gpuModel,
 						Count: gpuCount,
 					}}
+					hasSpec = true
 				}
 
-				if req.CPUCores == nil && req.RAMCapacity == nil && req.DiskCapacity == nil && len(req.GPUs) == 0 {
-					return fmt.Errorf("at least one specification must be provided (cpu-cores, ram-gb, disk-gb, or gpu-model)")
+				if !hasSpec {
+					return invalid("at least one specification must be provided (cpu-cores, ram-gb, disk-gb, or gpu-model)")
 				}
 
-				resp, err := app.Client.Api.VirtualMachines().Provision(ctx, cmd.String("team"), req)
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printResult(resp)
+				resp, err := session.ProvisionVirtualMachine(ctx, cmd.String("team"), req, false)
+				if err != nil {
+					return err
+				}
+				if err := validateVMDetails(resp.VirtualMachineDetails); err != nil {
+					return err
+				}
+				return app.printResult(resp.VirtualMachineDetails)
 			},
 		},
 		{
@@ -118,10 +147,11 @@ var virtualMachineCommands = commandDef{
 				{Name: "description", Usage: "New description", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				err := app.Client.Api.VirtualMachines().Update(ctx, cmd.String("team"), cmd.String("vm"), client.VirtualMachineUpdate{
-					Description: cmd.String("description"),
-				})
+				session, err := app.authenticate(ctx)
 				if err != nil {
+					return err
+				}
+				if err := session.VirtualMachineSetDescription(ctx, cmd.String("team"), cmd.String("vm"), cmd.String("description")); err != nil {
 					return err
 				}
 				return app.success("VM updated successfully")
@@ -135,8 +165,11 @@ var virtualMachineCommands = commandDef{
 				{Name: "vm", Usage: "VM name", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				err := app.Client.Api.VirtualMachines().Delete(ctx, cmd.String("team"), cmd.String("vm"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
+					return err
+				}
+				if err := session.DeleteVM(ctx, cmd.String("team"), cmd.String("vm"), false); err != nil {
 					return err
 				}
 				return app.success("VM deleted successfully")
@@ -149,14 +182,22 @@ var virtualMachineCommands = commandDef{
 				{Name: "team", Usage: "Team handle", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				available, err := app.Client.Api.VirtualMachines().GetAvailable(ctx, cmd.String("team"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				if len(available) == 0 {
+				available, err := session.ListAvailableVirtualMachines(ctx, cmd.String("team"))
+				if err != nil {
+					return err
+				}
+				unwrapped, err := unwrapAvailableVMs(available)
+				if err != nil {
+					return err
+				}
+				if len(unwrapped) == 0 {
 					return app.emptyAvailability("virtual machines", cmd.String("team"))
 				}
-				return app.printResult(available)
+				return app.printResult(unwrapped)
 			},
 		},
 		{
@@ -167,11 +208,18 @@ var virtualMachineCommands = commandDef{
 				{Name: "vm", Usage: "VM name", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				state, err := app.Client.Api.VirtualMachines().GetState(ctx, cmd.String("team"), cmd.String("vm"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printResult(state)
+				state, err := session.GetVirtualMachineState(ctx, cmd.String("team"), cmd.String("vm"))
+				if err != nil {
+					return err
+				}
+				if err := validateVMState(state.VirtualMachineState); err != nil {
+					return err
+				}
+				return app.printResult(state.VirtualMachineState)
 			},
 		},
 		{
@@ -182,8 +230,11 @@ var virtualMachineCommands = commandDef{
 				{Name: "vm", Usage: "VM name", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				err := app.Client.Api.VirtualMachines().Start(ctx, cmd.String("team"), cmd.String("vm"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
+					return err
+				}
+				if err := session.StartVM(ctx, cmd.String("team"), cmd.String("vm")); err != nil {
 					return err
 				}
 				return app.success("VM start command sent")
@@ -197,8 +248,11 @@ var virtualMachineCommands = commandDef{
 				{Name: "vm", Usage: "VM name", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				err := app.Client.Api.VirtualMachines().Stop(ctx, cmd.String("team"), cmd.String("vm"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
+					return err
+				}
+				if err := session.StopVM(ctx, cmd.String("team"), cmd.String("vm")); err != nil {
 					return err
 				}
 				return app.success("VM stop command sent")
@@ -212,8 +266,11 @@ var virtualMachineCommands = commandDef{
 				{Name: "vm", Usage: "VM name", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				err := app.Client.Api.VirtualMachines().Shutdown(ctx, cmd.String("team"), cmd.String("vm"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
+					return err
+				}
+				if err := session.ShutdownVM(ctx, cmd.String("team"), cmd.String("vm")); err != nil {
 					return err
 				}
 				return app.success("VM shutdown command sent")
@@ -227,8 +284,11 @@ var virtualMachineCommands = commandDef{
 				{Name: "vm", Usage: "VM name", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				err := app.Client.Api.VirtualMachines().Reboot(ctx, cmd.String("team"), cmd.String("vm"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
+					return err
+				}
+				if err := session.RebootVM(ctx, cmd.String("team"), cmd.String("vm")); err != nil {
 					return err
 				}
 				return app.success("VM reboot command sent")
@@ -242,8 +302,11 @@ var virtualMachineCommands = commandDef{
 				{Name: "vm", Usage: "VM name", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				err := app.Client.Api.VirtualMachines().HardReset(ctx, cmd.String("team"), cmd.String("vm"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
+					return err
+				}
+				if err := session.HardResetVM(ctx, cmd.String("team"), cmd.String("vm")); err != nil {
 					return err
 				}
 				return app.success("VM hard-reset command sent")
@@ -258,10 +321,15 @@ var virtualMachineCommands = commandDef{
 				{Name: "user-data-url", Usage: "New URL for cloud-init user data"},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				err := app.Client.Api.VirtualMachines().Rebuild(ctx, cmd.String("team"), cmd.String("vm"), client.VMResetRequest{
-					UserDataURL: cmd.String("user-data-url"),
-				})
+				session, err := app.authenticate(ctx)
 				if err != nil {
+					return err
+				}
+				var req *api.VMResetRequest
+				if userDataURL := cmd.String("user-data-url"); userDataURL != "" {
+					req = &api.VMResetRequest{UserDataURL: new(userDataURL)}
+				}
+				if err := session.RebuildVM(ctx, cmd.String("team"), cmd.String("vm"), req); err != nil {
 					return err
 				}
 				return app.success("VM rebuild command sent")

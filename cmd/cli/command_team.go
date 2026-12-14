@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/hotaisle/hotaisle-cli/client"
+	"github.com/hotaisle/hotaisle-go/api"
 
 	"github.com/urfave/cli/v3"
 )
@@ -18,11 +18,19 @@ var teamCommands = commandDef{
 			Name:  "list",
 			Usage: "List all teams you belong to.",
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				teams, err := app.Client.Api.Teams().List(ctx)
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printList(teams, "You do not belong to any teams.", "")
+				teams, err := session.ListTeams(ctx)
+				if err != nil {
+					return err
+				}
+				unwrapped, err := unwrapTeams(teams)
+				if err != nil {
+					return err
+				}
+				return app.printList(unwrapped, "You do not belong to any teams.", "")
 			},
 		},
 		{
@@ -34,15 +42,19 @@ var teamCommands = commandDef{
 				{Name: "description", Usage: "Team description"},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				team, err := app.Client.Api.Teams().Create(ctx, client.Team{
-					Handle:      cmd.String("handle"),
-					Name:        cmd.String("name"),
-					Description: cmd.String("description"),
-				})
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printResult(team)
+				team, err := session.CreateTeam(ctx, cmd.String("name"), cmd.String("handle"), cmd.String("description"))
+				if err != nil {
+					return err
+				}
+				unwrapped, err := unwrapTeamWithMembers(team)
+				if err != nil {
+					return err
+				}
+				return app.printResult(unwrapped)
 			},
 		},
 		{
@@ -52,11 +64,19 @@ var teamCommands = commandDef{
 				{Name: "handle", Usage: "Team handle", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				team, err := app.Client.Api.Teams().Get(ctx, cmd.String("handle"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printResult(team)
+				team, err := session.GetTeamDetails(ctx, cmd.String("handle"))
+				if err != nil {
+					return err
+				}
+				unwrapped, err := unwrapTeamDetails(team)
+				if err != nil {
+					return err
+				}
+				return app.printResult(unwrapped)
 			},
 		},
 		{
@@ -68,26 +88,45 @@ var teamCommands = commandDef{
 				{Name: "description", Usage: "Team description"},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				team, err := app.Client.Api.Teams().Update(ctx, cmd.String("handle"), client.TeamUpdate{
-					Handle:      cmd.String("handle"),
-					Name:        cmd.String("name"),
-					Description: cmd.String("description"),
-				})
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printResult(team)
+				var req api.TeamUpdate
+				if cmd.IsSet("name") {
+					req.Name = new(cmd.String("name"))
+				}
+				if cmd.IsSet("description") {
+					req.Description = new(cmd.String("description"))
+				}
+				team, err := session.UpdateTeam(ctx, cmd.String("handle"), req)
+				if err != nil {
+					return err
+				}
+				unwrapped, err := unwrapTeamWithMembers(team)
+				if err != nil {
+					return err
+				}
+				return app.printResult(unwrapped)
 			},
 		},
 		{
 			Name:  "invitations",
 			Usage: "List your pending team invitations.",
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				invitations, err := app.Client.Api.Teams().GetInvitations(ctx)
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printList(invitations, "You have no pending team invitations.", "")
+				invitations, err := session.ListPendingInvitations(ctx)
+				if err != nil {
+					return err
+				}
+				unwrapped, err := unwrapTeams(invitations)
+				if err != nil {
+					return err
+				}
+				return app.printList(unwrapped, "You have no pending team invitations.", "")
 			},
 		},
 		{
@@ -97,11 +136,19 @@ var teamCommands = commandDef{
 				{Name: "handle", Usage: "Team handle", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				team, err := app.Client.Api.Teams().AcceptInvitation(ctx, cmd.String("handle"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printResult(team)
+				team, members, err := session.AcceptTeamInvitation(ctx, cmd.String("handle"))
+				if err != nil {
+					return err
+				}
+				unwrapped, err := unwrapAcceptedTeam(team, members)
+				if err != nil {
+					return err
+				}
+				return app.printResult(unwrapped)
 			},
 		},
 		{
@@ -111,7 +158,11 @@ var teamCommands = commandDef{
 				{Name: "handle", Usage: "Team handle", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				balance, err := app.Client.Api.Teams().GetBalance(ctx, cmd.String("handle"))
+				session, err := app.authenticate(ctx)
+				if err != nil {
+					return err
+				}
+				balance, err := session.GetTeamBalance(ctx, cmd.String("handle"))
 				if err != nil {
 					return err
 				}
@@ -130,21 +181,12 @@ var teamCommands = commandDef{
 				if err != nil || cents <= 0 {
 					return invalid("--cents must be a positive whole number of cents")
 				}
-				resp, err := app.Client.Api.Teams().PurchaseCredits(ctx, cmd.String("handle"), client.PurchaseTeamCreditsRequest{
-					Cents: cents,
-				})
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				if resp.ApprovalRequested {
-					message := "Payment approval requested. Credits have not been added; wait for approval before continuing."
-					if structuredOutput(cmd) {
-						return app.printResult(struct {
-							ApprovalRequested bool   `json:"approval_requested"`
-							Message           string `json:"message"`
-						}{true, message})
-					}
-					_, err := fmt.Fprintln(app.writer(), message)
+				resp, err := session.PurchaseTeamCredits(ctx, cmd.String("handle"), cents)
+				if err != nil {
 					return err
 				}
 				return app.printResult(resp)
@@ -161,11 +203,19 @@ var teamCommands = commandDef{
 						{Name: "handle", Usage: "Team handle", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						team, err := app.Client.Api.Teams().Get(ctx, cmd.String("handle"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
 							return err
 						}
-						return app.printList(team.Members, fmt.Sprintf("No members were found for team %q.", cmd.String("handle")), cmd.String("handle"))
+						team, err := session.GetTeamDetails(ctx, cmd.String("handle"))
+						if err != nil {
+							return err
+						}
+						unwrapped, err := unwrapTeamDetails(team)
+						if err != nil {
+							return err
+						}
+						return app.printList(unwrapped.Members, fmt.Sprintf("No members were found for team %q.", cmd.String("handle")), cmd.String("handle"))
 					},
 				},
 				{
@@ -175,11 +225,19 @@ var teamCommands = commandDef{
 						{Name: "handle", Usage: "Team handle", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						invitations, err := app.Client.Api.Teams().GetTeamInvitations(ctx, cmd.String("handle"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
 							return err
 						}
-						return app.printList(invitations, fmt.Sprintf("No pending invitations were found for team %q.", cmd.String("handle")), cmd.String("handle"))
+						invitations, err := session.ListTeamInvitations(ctx, cmd.String("handle"))
+						if err != nil {
+							return err
+						}
+						unwrapped, err := unwrapTeamMembers(invitations)
+						if err != nil {
+							return err
+						}
+						return app.printList(unwrapped, fmt.Sprintf("No pending invitations were found for team %q.", cmd.String("handle")), cmd.String("handle"))
 					},
 				},
 				{
@@ -192,12 +250,11 @@ var teamCommands = commandDef{
 						{Name: "role", Usage: "User role (owner, admin, member, etc.)", Value: "member"},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						err := app.Client.Api.Teams().InviteMember(ctx, cmd.String("handle"), client.TeamInvitationRequest{
-							Email: cmd.String("email"),
-							Name:  cmd.String("name"),
-							Roles: []string{cmd.String("role")},
-						})
+						session, err := app.authenticate(ctx)
 						if err != nil {
+							return err
+						}
+						if err := session.InviteToTeam(ctx, cmd.String("handle"), cmd.String("name"), cmd.String("email"), []string{cmd.String("role")}); err != nil {
 							return err
 						}
 						return app.success("Invitation sent successfully")
@@ -212,13 +269,18 @@ var teamCommands = commandDef{
 						{Name: "role", Usage: "User role", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						member, err := app.Client.Api.Teams().UpdateMember(ctx, cmd.String("handle"), cmd.String("email"), client.TeamMemberUpdate{
-							Roles: []string{cmd.String("role")},
-						})
+						session, err := app.authenticate(ctx)
 						if err != nil {
 							return err
 						}
-						return app.printResult(member)
+						member, err := session.UpdateTeamMember(ctx, cmd.String("handle"), cmd.String("email"), []string{cmd.String("role")})
+						if err != nil {
+							return err
+						}
+						if err := validateTeamMember(member.TeamMember); err != nil {
+							return err
+						}
+						return app.printResult(member.TeamMember)
 					},
 				},
 				{
@@ -229,8 +291,11 @@ var teamCommands = commandDef{
 						{Name: "email", Usage: "User email", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						err := app.Client.Api.Teams().RemoveMember(ctx, cmd.String("handle"), cmd.String("email"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
+							return err
+						}
+						if err := session.DeleteTeamMember(ctx, cmd.String("handle"), cmd.String("email")); err != nil {
 							return err
 						}
 						return app.success("Member removed successfully")

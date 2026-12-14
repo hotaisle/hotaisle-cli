@@ -34,7 +34,11 @@ type flagDef struct {
 //	            Name:  "list",
 //	            Usage: "List all resources",
 //	            Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-//	                resources, err := app.Client.Api.Resource().List(ctx)
+//	                session, err := app.authenticate(ctx)
+//	                if err != nil {
+//	                    return err
+//	                }
+//	                resources, err := session.ListTeams(ctx)
 //	                if err != nil {
 //	                    return err
 //	                }
@@ -48,9 +52,11 @@ type flagDef struct {
 //	                {Name: "name", Usage: "Resource name", Required: true},
 //	            },
 //	            Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-//	                resource, err := app.Client.Api.Resource().Create(ctx, client.ResourceRequest{
-//	                    Name: cmd.String("name"),
-//	                })
+//	                session, err := app.authenticate(ctx)
+//	                if err != nil {
+//	                    return err
+//	                }
+//	                resource, err := session.CreateTeam(ctx, cmd.String("name"), "handle", "")
 //	                if err != nil {
 //	                    return err
 //	                }

@@ -188,12 +188,27 @@ func (node textNode) text(key string) string {
 }
 
 func textMoney(cents string) string {
+	negative := strings.HasPrefix(cents, "-")
 	amount := strings.TrimPrefix(cents, "-")
-	if len(amount) < 3 {
-		amount = strings.Repeat("0", 3-len(amount)) + amount
+	if strings.ContainsAny(amount, "eE") {
+		if parsed, err := strconv.ParseFloat(amount, 64); err == nil {
+			amount = strconv.FormatFloat(parsed, 'f', -1, 64)
+		}
 	}
-	result := "$" + amount[:len(amount)-2] + "." + amount[len(amount)-2:]
-	if strings.HasPrefix(cents, "-") {
+	whole, frac, hasDot := strings.Cut(amount, ".")
+	if whole == "" {
+		whole = "0"
+	}
+	if len(whole) < 3 {
+		whole = strings.Repeat("0", 3-len(whole)) + whole
+	}
+	result := "$" + whole[:len(whole)-2] + "." + whole[len(whole)-2:]
+	if hasDot {
+		if trimmed := strings.TrimRight(frac, "0"); trimmed != "" {
+			result += trimmed
+		}
+	}
+	if negative {
 		result = "-" + result
 	}
 	return result
@@ -229,7 +244,7 @@ func textLabel(key string) string {
 	words := strings.Split(key, "_")
 	for i, word := range words {
 		switch word {
-		case "api", "cpu", "dns", "gpu", "ip", "os", "ram", "ssh", "url", "usd", "vm":
+		case "api", "cpu", "dns", "gpu", "id", "ip", "os", "ram", "ssh", "url", "usd", "vm":
 			words[i] = strings.ToUpper(word)
 		}
 	}
@@ -372,28 +387,4 @@ func (node textNode) table() (textTable, bool) {
 		rows = append(rows, row)
 	}
 	return newTextTable(headings, rows, right), true
-}
-
-func textAPIMessage(message string) string {
-	var raw jsontext.Value
-	if json.Unmarshal([]byte(message), &raw) != nil {
-		return terminalCell(message)
-	}
-	node, err := parseText(raw)
-	if err != nil {
-		return message
-	}
-	var out strings.Builder
-	for _, key := range []string{"message", "detail", "error"} {
-		if primary, exists := node.fields[key]; exists && primary.kind == '"' && primary.value != "" {
-			fmt.Fprintln(&out, terminalCell(primary.value))
-			delete(node.fields, key)
-			if len(node.fields) == 0 {
-				return strings.TrimSpace(out.String())
-			}
-			break
-		}
-	}
-	node.write(&out, "")
-	return strings.TrimSpace(out.String())
 }

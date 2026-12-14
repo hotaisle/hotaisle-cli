@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 
-	"github.com/hotaisle/hotaisle-cli/client"
+	"github.com/hotaisle/hotaisle-go/api"
 
 	"github.com/urfave/cli/v3"
 )
@@ -16,11 +16,19 @@ var userCommands = commandDef{
 			Name:  "get",
 			Usage: "Get information about the currently authenticated user.",
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				user, err := app.Client.Api.User().Get(ctx)
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printResult(user)
+				user, teams, err := session.GetUser(ctx)
+				if err != nil {
+					return err
+				}
+				resp, err := buildGetUserResponse(user, teams)
+				if err != nil {
+					return err
+				}
+				return app.printResult(resp)
 			},
 		},
 		{
@@ -30,13 +38,18 @@ var userCommands = commandDef{
 				{Name: "name", Usage: "User's full name", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				user, err := app.Client.Api.User().Update(ctx, client.UserUpdate{
-					Name: cmd.String("name"),
-				})
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printResult(user)
+				user, err := session.UpdateUser(ctx, cmd.String("name"))
+				if err != nil {
+					return err
+				}
+				if err := validateUser(user.User); err != nil {
+					return err
+				}
+				return app.printResult(user.User)
 			},
 		},
 		{
@@ -47,11 +60,19 @@ var userCommands = commandDef{
 					Name:  "list",
 					Usage: "List all SSH keys.",
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						keys, err := app.Client.Api.User().GetSSHKeys(ctx)
+						session, err := app.authenticate(ctx)
 						if err != nil {
 							return err
 						}
-						return app.printList(keys, "No SSH keys are registered. Add one with hotaisle ssh-keys add KEY.pub.", "")
+						keys, err := session.ListSSHKeys(ctx)
+						if err != nil {
+							return err
+						}
+						unwrapped, err := unwrapSSHKeys(keys)
+						if err != nil {
+							return err
+						}
+						return app.printList(unwrapped, "No SSH keys are registered. Add one with hotaisle ssh-keys add KEY.pub.", "")
 					},
 				},
 				{
@@ -61,13 +82,18 @@ var userCommands = commandDef{
 						{Name: "key", Usage: "SSH public key in authorized_keys format", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						result, err := app.Client.Api.User().AddSSHKey(ctx, client.SSHKeyRequest{
-							AuthorizedKey: cmd.String("key"),
-						})
+						session, err := app.authenticate(ctx)
 						if err != nil {
 							return err
 						}
-						return app.printResult(result)
+						result, err := session.AddSSHKey(ctx, cmd.String("key"))
+						if err != nil {
+							return err
+						}
+						if err := validateSSHKey(result.SSHKey); err != nil {
+							return err
+						}
+						return app.printResult(result.SSHKey)
 					},
 				},
 				{
@@ -77,8 +103,11 @@ var userCommands = commandDef{
 						{Name: "fingerprint", Usage: "SSH key fingerprint", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						err := app.Client.Api.User().DeleteSSHKey(ctx, cmd.String("fingerprint"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
+							return err
+						}
+						if err := session.DeleteSSHKey(ctx, cmd.String("fingerprint")); err != nil {
 							return err
 						}
 						return app.success("SSH key deleted successfully")
@@ -94,11 +123,19 @@ var userCommands = commandDef{
 					Name:  "list",
 					Usage: "List all API keys.",
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						keys, err := app.Client.Api.User().GetAPIKeys(ctx)
+						session, err := app.authenticate(ctx)
 						if err != nil {
 							return err
 						}
-						return app.printList(keys, "No API keys were found.", "")
+						keys, err := session.ListAPIKeys(ctx)
+						if err != nil {
+							return err
+						}
+						unwrapped, err := unwrapAPIKeys(keys)
+						if err != nil {
+							return err
+						}
+						return app.printList(unwrapped, "No API keys were found.", "")
 					},
 				},
 				{
@@ -108,11 +145,18 @@ var userCommands = commandDef{
 						{Name: "prefix", Usage: "API key prefix identifier", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						key, err := app.Client.Api.User().GetAPIKey(ctx, cmd.String("prefix"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
 							return err
 						}
-						return app.printResult(key)
+						key, err := session.GetAPIKey(ctx, cmd.String("prefix"))
+						if err != nil {
+							return err
+						}
+						if err := validateAPIKey(key.UserAPIKey); err != nil {
+							return err
+						}
+						return app.printResult(key.UserAPIKey)
 					},
 				},
 				{
@@ -123,14 +167,18 @@ var userCommands = commandDef{
 						{Name: "user-role", Usage: "User role (owner or user)", Value: "user"},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						key, err := app.Client.Api.User().CreateAPIKey(ctx, client.UserAPIKeyRequest{
-							Label:    cmd.String("label"),
-							UserRole: cmd.String("user-role"),
-						})
+						session, err := app.authenticate(ctx)
 						if err != nil {
 							return err
 						}
-						return app.printResult(key)
+						key, token, err := session.CreateAPIKey(ctx, cmd.String("label"), cmd.String("user-role"))
+						if err != nil {
+							return err
+						}
+						return app.printResult(api.UserAPIKeyWithToken{
+							UserAPIKey: key.UserAPIKey,
+							Token:      token.Token(),
+						})
 					},
 				},
 				{
@@ -142,14 +190,25 @@ var userCommands = commandDef{
 						{Name: "user-role", Usage: "User role (owner or user)"},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						key, err := app.Client.Api.User().UpdateAPIKey(ctx, cmd.String("prefix"), client.UserAPIKeyRequest{
-							Label:    cmd.String("label"),
-							UserRole: cmd.String("user-role"),
-						})
+						session, err := app.authenticate(ctx)
 						if err != nil {
 							return err
 						}
-						return app.printResult(key)
+						var req api.UserAPIKeyRequest
+						if cmd.IsSet("label") {
+							req.Label = new(cmd.String("label"))
+						}
+						if cmd.IsSet("user-role") {
+							req.UserRole = new(cmd.String("user-role"))
+						}
+						key, err := session.UpdateAPIKey(ctx, cmd.String("prefix"), req)
+						if err != nil {
+							return err
+						}
+						if err := validateAPIKey(key.UserAPIKey); err != nil {
+							return err
+						}
+						return app.printResult(key.UserAPIKey)
 					},
 				},
 				{
@@ -159,8 +218,11 @@ var userCommands = commandDef{
 						{Name: "prefix", Usage: "API key prefix identifier", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						err := app.Client.Api.User().DeleteAPIKey(ctx, cmd.String("prefix"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
+							return err
+						}
+						if err := session.DeleteAPIKey(ctx, cmd.String("prefix")); err != nil {
 							return err
 						}
 						return app.success("API key deleted successfully")

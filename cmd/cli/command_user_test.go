@@ -1,30 +1,29 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"testing"
 	"time"
 
-	"github.com/hotaisle/hotaisle-cli/client"
-	"github.com/hotaisle/hotaisle-cli/internal/api"
 	"github.com/hotaisle/hotaisle-cli/test"
+	"github.com/hotaisle/hotaisle-go/api"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestUserGetCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockUser := &client.GetUserResponse{
-		User: client.User{
+	mockUser := &api.GetUserResponse{
+		User: api.User{
 			Name:    "Test User",
 			Email:   "test@example.com",
 			Created: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		},
-		Teams: []client.UserTeam{{
+		Teams: []api.UserTeam{{
 			Handle:                  "test-team",
 			Name:                    "Test Team",
 			Description:             "",
@@ -37,7 +36,7 @@ func TestUserGetCommand_Success(t *testing.T) {
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/user/", http.MethodGet, 200, mockUser)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, userCommands, "get", nil)
 	assert.NoError(t, err)
@@ -45,52 +44,52 @@ func TestUserGetCommand_Success(t *testing.T) {
 	output := executeJSONCommand(t, app, cmd)
 	slog.Info(output)
 
-	var result client.GetUserResponse
+	var result api.GetUserResponse
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err, "output should be valid JSON")
 
 	assert.Equal(t, "Test User", result.User.Name)
-	assert.Equal(t, "test@example.com", result.User.Email)
+	assert.Equal(t, api.Email("test@example.com"), result.User.Email)
 	assert.Len(t, result.Teams, 1)
 	assert.Equal(t, "test-team", result.Teams[0].Handle)
 }
 
 func TestUserGetCommand_APIError(t *testing.T) {
 	app, _ := setupTestApp(t)
+	app.Config.ApiToken = "invalid-token"
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/user/", http.MethodGet, 401, nil)
-	app.Client = api.NewClient("invalid-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, userCommands, "get", nil)
 	assert.NoError(t, err)
 
-	ctx := context.Background()
-	err = cmd.Action(ctx, cmd)
+	err = cmd.Action(t.Context(), cmd)
+	require.Error(t, err, "should return error for failed API call")
 	slog.Info(err.Error())
-	assert.Error(t, err, "should return error for failed API call")
 }
 
 func TestUserGetCommand_EmptyTeams(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockUser := &client.GetUserResponse{
-		User: client.User{
+	mockUser := &api.GetUserResponse{
+		User: api.User{
 			Name:    "Solo User",
 			Email:   "solo@example.com",
 			Created: time.Date(2024, 6, 15, 12, 30, 0, 0, time.UTC),
 		},
-		Teams: []client.UserTeam{},
+		Teams: []api.UserTeam{},
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/user/", http.MethodGet, 200, mockUser)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, userCommands, "get", nil)
 	assert.NoError(t, err)
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.GetUserResponse
+	var result api.GetUserResponse
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 
@@ -111,13 +110,13 @@ func TestUserCommand_Structure(t *testing.T) {
 func TestUserGetCommand_MultipleTeams(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockUser := &client.GetUserResponse{
-		User: client.User{
+	mockUser := &api.GetUserResponse{
+		User: api.User{
 			Name:    "Multi Team User",
 			Email:   "multi@example.com",
 			Created: time.Date(2024, 3, 10, 8, 15, 0, 0, time.UTC),
 		},
-		Teams: []client.UserTeam{
+		Teams: []api.UserTeam{
 			{
 				Handle:                  "team-one",
 				Name:                    "Test Team",
@@ -152,14 +151,14 @@ func TestUserGetCommand_MultipleTeams(t *testing.T) {
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/user/", http.MethodGet, 200, mockUser)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, userCommands, "get", nil)
 	assert.NoError(t, err)
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.GetUserResponse
+	var result api.GetUserResponse
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 
@@ -176,21 +175,21 @@ func TestUserGetCommand_MultipleTeams(t *testing.T) {
 func TestUserUpdateCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockUser := &client.User{
+	mockUser := &api.User{
 		Name:    "Updated Name",
 		Email:   "test@example.com",
 		Created: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/user/", http.MethodPatch, 200, mockUser)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, userCommands, "update", map[string]string{"name": "Updated Name"})
 	assert.NoError(t, err)
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.User
+	var result api.User
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 
@@ -200,7 +199,7 @@ func TestUserUpdateCommand_Success(t *testing.T) {
 func TestUserSSHKeysListCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockKeys := []client.SSHKey{
+	mockKeys := []api.SSHKey{
 		{
 			Type:        "ssh-rsa",
 			PublicKey:   "AAAAB3NzaC1yc2EAAA...",
@@ -216,14 +215,14 @@ func TestUserSSHKeysListCommand_Success(t *testing.T) {
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/user/ssh_keys/", http.MethodGet, 200, mockKeys)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, userCommands, "ssh-keys.list", nil)
 	assert.NoError(t, err)
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result []client.SSHKey
+	var result []api.SSHKey
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 
@@ -235,7 +234,7 @@ func TestUserSSHKeysListCommand_Success(t *testing.T) {
 func TestUserSSHKeysAddCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockKey := &client.SSHKey{
+	mockKey := &api.SSHKey{
 		Type:        "ssh-rsa",
 		PublicKey:   "AAAAB3NzaC1yc2EAAA...",
 		Fingerprint: "SHA256:abc123",
@@ -243,7 +242,7 @@ func TestUserSSHKeysAddCommand_Success(t *testing.T) {
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/user/ssh_keys/", http.MethodPost, 200, mockKey)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, userCommands, "ssh-keys.add", map[string]string{
 		"key": "ssh-rsa AAAAB3NzaC1yc2EAAA... user@example.com",
@@ -252,7 +251,7 @@ func TestUserSSHKeysAddCommand_Success(t *testing.T) {
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.SSHKey
+	var result api.SSHKey
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 
@@ -263,7 +262,7 @@ func TestUserSSHKeysDeleteCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/user/ssh_keys/SHA256:abc123/", http.MethodDelete, 204, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, userCommands, "ssh-keys.delete", map[string]string{"fingerprint": "SHA256:abc123"})
 	assert.NoError(t, err)
@@ -276,30 +275,30 @@ func TestUserSSHKeysDeleteCommand_Success(t *testing.T) {
 func TestUserAPIKeysListCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockKeys := []client.UserAPIKey{
+	mockKeys := []api.UserAPIKey{
 		{
 			Prefix:   "abc123",
 			Label:    "Development key",
 			UserRole: "owner",
-			Teams:    []client.APIKeyTeam{},
+			Teams:    []api.UserAPIKeyTeam{},
 		},
 		{
 			Prefix:   "def456",
 			Label:    "Production key",
 			UserRole: "user",
-			Teams:    []client.APIKeyTeam{},
+			Teams:    []api.UserAPIKeyTeam{},
 		},
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/user/api_keys/", http.MethodGet, 200, mockKeys)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, userCommands, "api-keys.list", nil)
 	assert.NoError(t, err)
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result []client.UserAPIKey
+	var result []api.UserAPIKey
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 
@@ -313,22 +312,22 @@ func TestUserAPIKeysListCommand_Success(t *testing.T) {
 func TestUserAPIKeysGetCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockKey := &client.UserAPIKey{
+	mockKey := &api.UserAPIKey{
 		Prefix:   "abc123",
 		Label:    "Development key",
 		UserRole: "owner",
-		Teams:    []client.APIKeyTeam{},
+		Teams:    []api.UserAPIKeyTeam{},
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/user/api_keys/abc123/", http.MethodGet, 200, mockKey)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, userCommands, "api-keys.get", map[string]string{"prefix": "abc123"})
 	assert.NoError(t, err)
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.UserAPIKey
+	var result api.UserAPIKey
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 
@@ -341,16 +340,16 @@ func TestUserAPIKeysGetCommand_Success(t *testing.T) {
 func TestUserAPIKeysCreateCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockKey := &client.UserAPIKeyWithToken{
+	mockKey := &api.UserAPIKeyWithToken{
 		Prefix:   "abc123",
 		Label:    "New key",
 		UserRole: "user",
-		Teams:    []client.APIKeyTeam{},
+		Teams:    []api.UserAPIKeyTeam{},
 		Token:    "ha_ak_abc123.full-token-here",
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/user/api_keys/", http.MethodPost, 200, mockKey)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, userCommands, "api-keys.create", map[string]string{
 		"label":     "New key",
@@ -360,7 +359,7 @@ func TestUserAPIKeysCreateCommand_Success(t *testing.T) {
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.UserAPIKeyWithToken
+	var result api.UserAPIKeyWithToken
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 
@@ -371,15 +370,15 @@ func TestUserAPIKeysCreateCommand_Success(t *testing.T) {
 func TestUserAPIKeysUpdateCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockKey := &client.UserAPIKey{
+	mockKey := &api.UserAPIKey{
 		Prefix:   "abc123",
 		Label:    "Updated key",
 		UserRole: "owner",
-		Teams:    []client.APIKeyTeam{},
+		Teams:    []api.UserAPIKeyTeam{},
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/user/api_keys/abc123/", http.MethodPatch, 200, mockKey)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, userCommands, "api-keys.update", map[string]string{
 		"prefix":    "abc123",
@@ -390,7 +389,7 @@ func TestUserAPIKeysUpdateCommand_Success(t *testing.T) {
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.UserAPIKey
+	var result api.UserAPIKey
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 
@@ -402,7 +401,7 @@ func TestUserAPIKeysDeleteCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/user/api_keys/abc123/", http.MethodDelete, 204, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	cmd, err := getCommand(app, userCommands, "api-keys.delete", map[string]string{"prefix": "abc123"})
 	assert.NoError(t, err)

@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/hotaisle/hotaisle-cli/client"
 	"github.com/hotaisle/hotaisle-cli/internal/config"
+	"github.com/hotaisle/hotaisle-go/api"
 	"github.com/urfave/cli/v3"
 	"golang.org/x/term"
 )
@@ -73,15 +73,19 @@ func (app *App) setup(ctx context.Context, cmd *cli.Command) error {
 		}
 		token = strings.TrimSpace(string(data))
 	}
-	if token == "" {
-		return missingToken()
-	}
-	app.Client.Api.SetToken(token)
-	user, err := app.Client.Api.User().Get(ctx)
+	session, err := app.authenticateWithToken(ctx, token)
 	if err != nil {
 		return err
 	}
-	teams := slices.DeleteFunc(slices.Clone(user.Teams), func(team client.UserTeam) bool { return team.Invitation })
+	user, userTeams, err := session.GetUser(ctx)
+	if err != nil {
+		return err
+	}
+	userResp, err := buildGetUserResponse(user, userTeams)
+	if err != nil {
+		return err
+	}
+	teams := slices.DeleteFunc(slices.Clone(userResp.Teams), func(team api.UserTeam) bool { return team.Invitation })
 	team := strings.TrimSpace(cmd.String("team"))
 	if team == "" {
 		team = app.defaultTeam()
@@ -101,7 +105,11 @@ func (app *App) setup(ctx context.Context, cmd *cli.Command) error {
 	if err := validateTeam(teams, team); err != nil {
 		return err
 	}
-	keys, err := app.Client.Api.User().GetSSHKeys(ctx)
+	rawKeys, err := session.ListSSHKeys(ctx)
+	if err != nil {
+		return err
+	}
+	keys, err := unwrapSSHKeys(rawKeys)
 	if err != nil {
 		return err
 	}
@@ -117,7 +125,7 @@ func (app *App) setup(ctx context.Context, cmd *cli.Command) error {
 		if err != nil {
 			return err
 		}
-		added, existing, err := app.registerSSHKey(ctx, key, keys)
+		added, existing, err := registerSSHKey(ctx, session, key, keys)
 		if err != nil {
 			return err
 		}
@@ -149,11 +157,11 @@ func missingToken() error {
 	return problem("authentication", "Run hotaisle setup in a terminal, set HOTAISLE_API_TOKEN, or pipe a token to hotaisle setup --token-stdin --non-interactive.", errors.New("no API token configured"))
 }
 
-func validateTeam(teams []client.UserTeam, team string) error {
+func validateTeam(teams []api.UserTeam, team string) error {
 	if len(teams) == 0 {
 		return problem("configuration", "Accept a team invitation or check the API key's team permissions.", errors.New("no accessible teams found"))
 	}
-	if !slices.ContainsFunc(teams, func(t client.UserTeam) bool { return t.Handle == team && !t.Invitation }) {
+	if !slices.ContainsFunc(teams, func(t api.UserTeam) bool { return t.Handle == team && !t.Invitation }) {
 		handles := make([]string, 0, len(teams))
 		for _, t := range teams {
 			if !t.Invitation {

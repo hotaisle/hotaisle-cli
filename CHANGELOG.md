@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Breaking changes: Hot Aisle Go SDK
+
+- Rebuilt the CLI on top of `github.com/hotaisle/hotaisle-go` (`v0.1.1`) and removed the legacy generated `client/` package, `internal/api/` wrapper, and local `swagger.json` copy.
+- `cmd/cli.Execute` and `cmd/cli.NewCommand` now accept `...hotaisle.Option` instead of `...client.Option`.
+- Missing or blank API tokens now fail locally with exit code 3 (`authentication`) before sending HTTP requests; API-key sessions authenticate via `hotaisle.Client.AuthenticateAPIKey`.
+- `team purchase-credits` now returns Stripe Checkout details directly via the SDK; the legacy HTTP 202 `approval_requested` response branch has been removed to match HotManager.
+- Collection endpoints now require valid JSON (`[]` or `null`) per the SDK wire contract instead of accepting empty `200`/`204` bodies.
+- API models now come directly from `github.com/hotaisle/hotaisle-go/api`, adding fields such as `status` and `deployment_id` on VMs, `deployment_id` on bare metal servers, `email_auth_enabled` on users, `created`/`updated` on API keys, and fractional `hourly_rate` values on team balances.
+- `team update` and `api-keys update` now transmit only flags explicitly set on the command line, preserving unset server values and allowing `--description ""` or `--label ""` to clear fields.
+- Migration: Go callers importing `github.com/hotaisle/hotaisle-cli/client` must migrate to `github.com/hotaisle/hotaisle-go` and `github.com/hotaisle/hotaisle-go/api`. Callers embedding `cmd/cli.Execute` or `cmd/cli.NewCommand` must pass `hotaisle.Option` values (for example `hotaisle.WithHTTPClient`).
+
 ### Breaking changes: Authorization header
 
 - Resource requests now send `Authorization: Bearer <key>` instead of forwarding the configured value verbatim. Legacy raw keys and typed `ha_ak_` keys are supported; existing case-insensitive `Token` and `Bearer` prefixes are normalized without duplication. Empty credentials still send no Authorization header.

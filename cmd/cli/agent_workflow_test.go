@@ -6,14 +6,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/hotaisle/hotaisle-cli/client"
 	appcli "github.com/hotaisle/hotaisle-cli/cmd/cli"
 	"github.com/hotaisle/hotaisle-cli/test"
+	"github.com/hotaisle/hotaisle-go"
+	"github.com/hotaisle/hotaisle-go/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -69,25 +71,27 @@ func TestTopLevelAccountCommandsUseExistingAPI(t *testing.T) {
 		{[]string{"api-keys", "list"}, "/api/user/api_keys/"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
-			isolatedHome(t)
-			code, _, stderr := execute(t, t.Context(), tc.args, func(req *http.Request) (*http.Response, error) {
+			authenticatedHome(t)
+			code, _, stderr := execute(t, t.Context(), tc.args, withAuth(func(req *http.Request) (*http.Response, error) {
 				assert.Equal(t, tc.path, req.URL.Path)
 				assert.Equal(t, http.MethodGet, req.Method)
 				if tc.args[0] == "whoami" {
-					return test.NewJSONResponse(t, 200, client.GetUserResponse{}), nil
+					return test.NewJSONResponse(t, 200, api.GetUserResponse{
+						User: api.User{Name: "Test User", Email: "user@example.com"},
+					}), nil
 				}
 				return test.NewJSONResponse(t, 200, []any{}), nil
-			})
+			}))
 			require.Zero(t, code, stderr)
 		})
 	}
 }
 
 func TestAgentOutputPreservesNumbersAndEscapesMarkdown(t *testing.T) {
-	isolatedHome(t)
-	code, stdout, stderr := execute(t, t.Context(), []string{"--agent", "vm", "list", "--team", "team"}, func(*http.Request) (*http.Response, error) {
-		return test.NewJSONResponse(t, 200, []client.VirtualMachineDetails{{Name: "quote | `\n# injected", CPUCores: new(uint64(9007199254740993))}}), nil
-	})
+	authenticatedHome(t)
+	code, stdout, stderr := execute(t, t.Context(), []string{"--agent", "vm", "list", "--team", "team"}, withAuth(func(*http.Request) (*http.Response, error) {
+		return test.NewJSONResponse(t, 200, []api.VirtualMachineDetails{{Name: "quote | `\n# injected", CPUCores: 9007199254740993}}), nil
+	}))
 	require.Zero(t, code, stderr)
 	assert.Contains(t, stdout, "# Hot Aisle Result")
 	assert.Contains(t, stdout, "9007199254740993")
@@ -97,7 +101,7 @@ func TestAgentOutputPreservesNumbersAndEscapesMarkdown(t *testing.T) {
 }
 
 func TestAgentErrorsUseMarkdownAndCategorizedExitCodes(t *testing.T) {
-	isolatedHome(t)
+	authenticatedHome(t)
 	code, stdout, stderr := execute(t, t.Context(), []string{"--agent", "whoami"}, func(*http.Request) (*http.Response, error) {
 		return test.NewEmptyResponse(403), nil
 	})
@@ -126,7 +130,7 @@ func TestDirectSSHAndAddressForBothResourceKinds(t *testing.T) {
 	for _, flag := range []string{"--vm", "--server"} {
 		for _, mode := range []string{"command", "address", "agent"} {
 			t.Run(flag+"_"+mode, func(t *testing.T) {
-				isolatedHome(t)
+				authenticatedHome(t)
 				args := []string{"ssh", "--team", "team", flag, "instance"}
 				if mode == "address" {
 					args = append(args, "--address")
@@ -134,14 +138,14 @@ func TestDirectSSHAndAddressForBothResourceKinds(t *testing.T) {
 				if mode == "agent" {
 					args = append([]string{"--agent"}, args...)
 				}
-				code, stdout, stderr := execute(t, t.Context(), args, func(req *http.Request) (*http.Response, error) {
+				code, stdout, stderr := execute(t, t.Context(), args, withAuth(func(req *http.Request) (*http.Response, error) {
 					kind := "virtual_machines"
 					if flag == "--server" {
 						kind = "bare_metal"
 					}
 					assert.Contains(t, req.URL.Path, "/teams/team/"+kind+"/")
-					return test.NewJSONResponse(t, 200, map[string]any{"ssh_access": client.ExternalService{IPAddress: "2001:db8::1", Port: 2222}}), nil
-				})
+					return test.NewJSONResponse(t, 200, map[string]any{"ssh_access": api.ExternalService{IPAddress: netip.MustParseAddr("2001:db8::1"), Port: 2222}}), nil
+				}))
 				require.Zero(t, code, stderr)
 				switch mode {
 				case "address":
@@ -162,14 +166,14 @@ func rentalResponse(t *testing.T, req *http.Request) (*http.Response, error) {
 	assert.Equal(t, http.MethodGet, req.Method)
 	switch req.URL.Path {
 	case "/api/teams/team/virtual_machines/available/":
-		return test.NewJSONResponse(t, 200, []client.AvailableVirtualMachineTypes{{
+		return test.NewJSONResponse(t, 200, []api.AvailableVirtualMachineTypes{{
 			Quantity: 3, OnDemandPrice: 125, MinimumReservationMinutes: 30,
-			Specs: client.VirtualMachineSpecs{GPUs: []client.GPUs{{Model: "MI300X", Count: 1}}, CPUCores: new(uint64(16)), RAMCapacity: new(uint64(64 << 30)), DiskCapacity: new(uint64(512 << 30))},
+			Specs: api.VirtualMachineSpecs{GPUs: []*api.GPUs{{Model: "MI300X", Count: 1}}, CPUCores: 16, RAMCapacity: 64 << 30, DiskCapacity: 512 << 30},
 		}}), nil
 	case "/api/teams/team/bare_metal/available/":
-		return test.NewJSONResponse(t, 200, []client.AvailableBareMetalTypes{{
+		return test.NewJSONResponse(t, 200, []api.AvailableBareMetalTypes{{
 			Quantity: 2, OnDemandPrice: 1000, MinimumReservationMinutes: 480,
-			Specs: client.BareMetalServerSpecs{GPUs: []client.GPUs{{Model: "MI300X", Count: 8}}, CPUCores: 256, RAMCapacity: 1536 << 30, DiskCapacity: 4096 << 30},
+			Specs: api.BareMetalServerSpecs{GPUs: []*api.GPUs{{Model: "MI300X", Count: 8}}, CPUCores: 256, RAMCapacity: 1536 << 30, DiskCapacity: 4096 << 30},
 		}}), nil
 	default:
 		t.Fatalf("unexpected rental endpoint: %s", req.URL.Path)
@@ -179,8 +183,8 @@ func rentalResponse(t *testing.T, req *http.Request) (*http.Response, error) {
 
 func TestOffersCombineWholeRentalBundlesAndMinimumRequirements(t *testing.T) {
 	for _, args := range [][]string{{"offers", "--team", "team"}, {"--agent", "rentals", "list", "--team", "team"}, {"--json", "rentals", "--team", "team"}} {
-		isolatedHome(t)
-		code, stdout, stderr := execute(t, t.Context(), args, func(req *http.Request) (*http.Response, error) { return rentalResponse(t, req) })
+		authenticatedHome(t)
+		code, stdout, stderr := execute(t, t.Context(), args, withAuth(func(req *http.Request) (*http.Response, error) { return rentalResponse(t, req) }))
 		require.Zero(t, code, stderr)
 		assert.Contains(t, stdout, "8x MI300X")
 		assert.Contains(t, stdout, "1x MI300X")
@@ -207,13 +211,13 @@ func TestOffersCombineWholeRentalBundlesAndMinimumRequirements(t *testing.T) {
 }
 
 func TestOffersFilterKindsAndDoNotPresentMissingPricesAsFree(t *testing.T) {
-	isolatedHome(t)
+	authenticatedHome(t)
 	calls := 0
-	code, stdout, stderr := execute(t, t.Context(), []string{"--agent", "offers", "--team", "team", "--kind", "bm"}, func(req *http.Request) (*http.Response, error) {
+	code, stdout, stderr := execute(t, t.Context(), []string{"--agent", "offers", "--team", "team", "--kind", "bm"}, withAuth(func(req *http.Request) (*http.Response, error) {
 		calls++
 		assert.Contains(t, req.URL.Path, "bare_metal")
-		return test.NewJSONResponse(t, 200, []client.AvailableBareMetalTypes{{Quantity: 1, Specs: client.BareMetalServerSpecs{GPUs: []client.GPUs{{Model: "MI300X", Count: 8}}}}}), nil
-	})
+		return test.NewJSONResponse(t, 200, []api.AvailableBareMetalTypes{{Quantity: 1, Specs: api.BareMetalServerSpecs{GPUs: []*api.GPUs{{Model: "MI300X", Count: 8}}}}}), nil
+	}))
 	require.Zero(t, code, stderr)
 	assert.Equal(t, 1, calls)
 	assert.Contains(t, stdout, "not quoted")
@@ -226,28 +230,28 @@ func TestOffersFilterKindsAndDoNotPresentMissingPricesAsFree(t *testing.T) {
 func TestSSHKeyRegistrationReusesAccountKeys(t *testing.T) {
 	for _, existing := range []bool{false, true} {
 		t.Run(fmt.Sprint(existing), func(t *testing.T) {
-			home := isolatedHome(t)
+			home := authenticatedHome(t)
 			file := filepath.Join(home, "key.pub")
 			require.NoError(t, os.WriteFile(file, []byte(publicKey), 0o600))
 			posts := 0
-			code, stdout, stderr := execute(t, t.Context(), []string{"--json", "ssh-keys", "add", file}, func(req *http.Request) (*http.Response, error) {
+			code, stdout, stderr := execute(t, t.Context(), []string{"--json", "ssh-keys", "add", file}, withAuth(func(req *http.Request) (*http.Response, error) {
 				assert.Equal(t, "/api/user/ssh_keys/", req.URL.Path)
-				key := client.SSHKey{Type: "ssh-ed25519", PublicKey: strings.Fields(publicKey)[1], Fingerprint: "SHA256:test", Comment: "different comment"}
+				key := api.SSHKey{Type: "ssh-ed25519", PublicKey: strings.Fields(publicKey)[1], Fingerprint: "SHA256:test", Comment: "different comment"}
 				if req.Method == http.MethodPost {
 					posts++
-					var body client.SSHKeyRequest
+					var body api.SSHKeyRequest
 					data, err := io.ReadAll(req.Body)
 					require.NoError(t, err)
 					require.NoError(t, json.Unmarshal(data, &body))
 					assert.Equal(t, publicKey, body.AuthorizedKey)
 					return test.NewJSONResponse(t, 200, key), nil
 				}
-				keys := []client.SSHKey{}
+				keys := []api.SSHKey{}
 				if existing {
 					keys = append(keys, key)
 				}
 				return test.NewJSONResponse(t, 200, keys), nil
-			})
+			}))
 			require.Zero(t, code, stderr)
 			if existing {
 				assert.Zero(t, posts)
@@ -262,25 +266,25 @@ func TestSSHKeyRegistrationReusesAccountKeys(t *testing.T) {
 }
 
 func TestSSHKeyRegistrationChecksExistingInstanceBeforeMutationAndRefreshesConnection(t *testing.T) {
-	isolatedHome(t)
+	authenticatedHome(t)
 	requests := []string{}
-	code, stdout, stderr := execute(t, t.Context(), []string{"--agent", "ssh-keys", "add", "--key", publicKey, "--team", "team", "--vm", "running-vm"}, func(req *http.Request) (*http.Response, error) {
+	code, stdout, stderr := execute(t, t.Context(), []string{"--agent", "ssh-keys", "add", "--key", publicKey, "--team", "team", "--vm", "running-vm"}, withAuth(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
 		switch req.URL.Path {
 		case "/api/user/":
-			return test.NewJSONResponse(t, 200, client.GetUserResponse{Teams: []client.UserTeam{{Handle: "team", EffectiveRoles: []string{"user"}}}}), nil
+			return test.NewJSONResponse(t, 200, api.GetUserResponse{Teams: []api.UserTeam{{Handle: "team", EffectiveRoles: []string{"user"}}}}), nil
 		case "/api/teams/team/virtual_machines/running-vm/":
-			return test.NewJSONResponse(t, 200, client.VirtualMachineDetails{Name: "running-vm", SSHAccess: &client.ExternalService{DNSName: "vm.example.com", Port: 22}}), nil
+			return test.NewJSONResponse(t, 200, api.VirtualMachineDetails{Name: "running-vm", SSHAccess: &api.ExternalService{DNSName: "vm.example.com", Port: 22}}), nil
 		case "/api/user/ssh_keys/":
 			if req.Method == http.MethodGet {
-				return test.NewJSONResponse(t, 200, []client.SSHKey{}), nil
+				return test.NewJSONResponse(t, 200, []api.SSHKey{}), nil
 			}
-			return test.NewJSONResponse(t, 200, client.SSHKey{Fingerprint: "SHA256:test"}), nil
+			return test.NewJSONResponse(t, 200, api.SSHKey{Fingerprint: "SHA256:test"}), nil
 		default:
 			t.Fatalf("unexpected request: %s", req.URL.Path)
 			return nil, nil
 		}
-	})
+	}))
 	require.Zero(t, code, stderr)
 	assert.Equal(t, []string{"GET /api/user/", "GET /api/teams/team/virtual_machines/running-vm/", "GET /api/user/ssh_keys/", "POST /api/user/ssh_keys/", "GET /api/teams/team/virtual_machines/running-vm/"}, requests)
 	assert.Contains(t, stdout, "vm.example.com")
@@ -289,11 +293,11 @@ func TestSSHKeyRegistrationChecksExistingInstanceBeforeMutationAndRefreshesConne
 }
 
 func TestSSHKeyRegistrationDoesNotGrantTeamAccess(t *testing.T) {
-	isolatedHome(t)
-	code, stdout, stderr := execute(t, t.Context(), []string{"--json", "ssh-keys", "add", "--key", publicKey, "--team", "team", "--vm", "vm"}, func(req *http.Request) (*http.Response, error) {
+	authenticatedHome(t)
+	code, stdout, stderr := execute(t, t.Context(), []string{"--json", "ssh-keys", "add", "--key", publicKey, "--team", "team", "--vm", "vm"}, withAuth(func(req *http.Request) (*http.Response, error) {
 		assert.Equal(t, "/api/user/", req.URL.Path)
-		return test.NewJSONResponse(t, 200, client.GetUserResponse{Teams: []client.UserTeam{{Handle: "team", EffectiveRoles: []string{"reader"}}}}), nil
-	})
+		return test.NewJSONResponse(t, 200, api.GetUserResponse{Teams: []api.UserTeam{{Handle: "team", EffectiveRoles: []string{"reader"}}}}), nil
+	}))
 	assert.Equal(t, 3, code)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "user role")
@@ -315,40 +319,40 @@ func TestSSHKeyRegistrationRejectsPrivateKeysAndAmbiguousInputs(t *testing.T) {
 }
 
 func TestSSHKeyStdinAndOwnerPermissionHint(t *testing.T) {
-	isolatedHome(t)
+	authenticatedHome(t)
 	var out bytes.Buffer
-	cmd := appcli.NewCommand(client.WithHTTPClient(test.NewMockHTTPClient(func(req *http.Request) (*http.Response, error) {
+	cmd := appcli.NewCommand(hotaisle.WithHTTPClient(test.NewMockHTTPClient(withAuth(func(req *http.Request) (*http.Response, error) {
 		if req.Method == http.MethodGet {
-			return test.NewJSONResponse(t, 200, []client.SSHKey{}), nil
+			return test.NewJSONResponse(t, 200, []api.SSHKey{}), nil
 		}
 		return test.NewEmptyResponse(403), nil
-	})))
+	}))))
 	cmd.Reader = strings.NewReader(publicKey)
 	cmd.Writer, cmd.ErrWriter = &out, &out
 	err := cmd.Run(t.Context(), []string{"hotaisle", "--json", "ssh-keys", "add", "--stdin"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "403")
 	assert.Empty(t, out.String())
-	code, _, stderr := execute(t, t.Context(), []string{"--agent", "ssh-keys", "add", "--key", publicKey}, func(req *http.Request) (*http.Response, error) {
+	code, _, stderr := execute(t, t.Context(), []string{"--agent", "ssh-keys", "add", "--key", publicKey}, withAuth(func(req *http.Request) (*http.Response, error) {
 		if req.Method == http.MethodGet {
-			return test.NewJSONResponse(t, 200, []client.SSHKey{}), nil
+			return test.NewJSONResponse(t, 200, []api.SSHKey{}), nil
 		}
 		return test.NewEmptyResponse(403), nil
-	})
+	}))
 	assert.Equal(t, 3, code)
 	assert.Contains(t, stderr, "personal owner permission")
 }
 
 func TestMissingInstanceStopsKeyRegistrationBeforeMutation(t *testing.T) {
-	isolatedHome(t)
-	code, stdout, stderr := execute(t, t.Context(), []string{"--json", "ssh-keys", "add", "--key", publicKey, "--team", "team", "--vm", "missing"}, func(req *http.Request) (*http.Response, error) {
+	authenticatedHome(t)
+	code, stdout, stderr := execute(t, t.Context(), []string{"--json", "ssh-keys", "add", "--key", publicKey, "--team", "team", "--vm", "missing"}, withAuth(func(req *http.Request) (*http.Response, error) {
 		assert.Equal(t, http.MethodGet, req.Method)
 		if req.URL.Path == "/api/user/" {
-			return test.NewJSONResponse(t, 200, client.GetUserResponse{Teams: []client.UserTeam{{Handle: "team", EffectiveRoles: []string{"user"}}}}), nil
+			return test.NewJSONResponse(t, 200, api.GetUserResponse{Teams: []api.UserTeam{{Handle: "team", EffectiveRoles: []string{"user"}}}}), nil
 		}
 		assert.Equal(t, "/api/teams/team/virtual_machines/missing/", req.URL.Path)
 		return test.NewEmptyResponse(404), nil
-	})
+	}))
 	assert.Equal(t, 4, code)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "not_found")
@@ -357,19 +361,19 @@ func TestMissingInstanceStopsKeyRegistrationBeforeMutation(t *testing.T) {
 func TestConcurrentKeyRegistrationOnlyReusesThisAccountsKey(t *testing.T) {
 	for _, owned := range []bool{true, false} {
 		t.Run(fmt.Sprint(owned), func(t *testing.T) {
-			isolatedHome(t)
+			authenticatedHome(t)
 			reads := 0
-			code, stdout, stderr := execute(t, t.Context(), []string{"--json", "ssh-keys", "add", "--key", publicKey}, func(req *http.Request) (*http.Response, error) {
+			code, stdout, stderr := execute(t, t.Context(), []string{"--json", "ssh-keys", "add", "--key", publicKey}, withAuth(func(req *http.Request) (*http.Response, error) {
 				if req.Method == http.MethodPost {
 					return test.NewEmptyResponse(409), nil
 				}
 				reads++
-				keys := []client.SSHKey{}
+				keys := []api.SSHKey{}
 				if owned && reads == 2 {
-					keys = append(keys, client.SSHKey{Type: "ssh-ed25519", PublicKey: strings.Fields(publicKey)[1], Fingerprint: "SHA256:test"})
+					keys = append(keys, api.SSHKey{Type: "ssh-ed25519", PublicKey: strings.Fields(publicKey)[1], Fingerprint: "SHA256:test"})
 				}
 				return test.NewJSONResponse(t, 200, keys), nil
-			})
+			}))
 			assert.Equal(t, 2, reads)
 			if owned {
 				assert.Zero(t, code, stderr)
@@ -383,23 +387,23 @@ func TestConcurrentKeyRegistrationOnlyReusesThisAccountsKey(t *testing.T) {
 }
 
 func TestRentalAPIErrorDoesNotEmitAPartialCatalog(t *testing.T) {
-	isolatedHome(t)
-	code, stdout, stderr := execute(t, t.Context(), []string{"--agent", "offers", "--team", "team"}, func(req *http.Request) (*http.Response, error) {
+	authenticatedHome(t)
+	code, stdout, stderr := execute(t, t.Context(), []string{"--agent", "offers", "--team", "team"}, withAuth(func(req *http.Request) (*http.Response, error) {
 		if strings.Contains(req.URL.Path, "virtual_machines") {
 			return rentalResponse(t, req)
 		}
 		return test.NewEmptyResponse(503), nil
-	})
+	}))
 	assert.Equal(t, 6, code)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "temporary_failure")
 }
 
 func TestRentalJSONPreservesMissingPriceAsNull(t *testing.T) {
-	isolatedHome(t)
-	code, stdout, stderr := execute(t, t.Context(), []string{"--json", "offers", "--team", "team", "--kind", "vm"}, func(*http.Request) (*http.Response, error) {
-		return test.NewJSONResponse(t, 200, []client.AvailableVirtualMachineTypes{{Quantity: 1}}), nil
-	})
+	authenticatedHome(t)
+	code, stdout, stderr := execute(t, t.Context(), []string{"--json", "offers", "--team", "team", "--kind", "vm"}, withAuth(func(*http.Request) (*http.Response, error) {
+		return test.NewJSONResponse(t, 200, []api.AvailableVirtualMachineTypes{{Quantity: 1}}), nil
+	}))
 	require.Zero(t, code, stderr)
 	var result struct {
 		Options []struct {

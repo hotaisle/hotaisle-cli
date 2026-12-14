@@ -20,10 +20,23 @@ func NewMockHTTPClient(handler func(req *http.Request) (*http.Response, error)) 
 	return NewMockClient(RoundTripFunc(handler))
 }
 
-// NewMockHTTPClientWithAssertions creates a mock HTTP client that validates the request and returns a response
+// NewMockHTTPClientWithAssertions creates a mock HTTP client that validates the request and returns a response.
+// It automatically acknowledges the SDK's initial GET /api/user/ authentication check before asserting
+// the target request when the target is a different endpoint or method.
 // If data is nil, an empty response is returned. Otherwise, a JSON response is returned.
 func NewMockHTTPClientWithAssertions(t testing.TB, expectedPath, expectedMethod string, statusCode int, data any) *http.Client {
+	authChecked := false
 	return NewMockHTTPClient(func(req *http.Request) (*http.Response, error) {
+		if !authChecked && req.Method == http.MethodGet && req.URL.Path == "/api/user/" {
+			authChecked = true
+			if expectedPath == "/api/user/" && expectedMethod == http.MethodGet && statusCode >= 400 {
+				if data == nil {
+					return NewEmptyResponse(statusCode), nil
+				}
+				return NewJSONResponse(t, statusCode, data), nil
+			}
+			return NewOkResponse(), nil
+		}
 		if expectedPath != "" && req.URL.Path != expectedPath {
 			t.Errorf("Expected path %s, got %s", expectedPath, req.URL.Path)
 		}
@@ -53,10 +66,12 @@ func NewJSONResponse(t testing.TB, statusCode int, data any) *http.Response {
 		t.Fatalf("failed to marshal JSON: %v", err)
 	}
 
+	header := make(http.Header)
+	header.Set("Content-Type", "application/json")
 	return &http.Response{
 		StatusCode: statusCode,
 		Body:       io.NopCloser(bytes.NewReader(body)),
-		Header:     make(http.Header),
+		Header:     header,
 	}
 }
 

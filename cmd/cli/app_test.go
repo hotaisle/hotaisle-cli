@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,13 +11,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/hotaisle/hotaisle-cli/internal/config"
+	"github.com/hotaisle/hotaisle-go"
 
 	"github.com/urfave/cli/v3"
 )
 
 func setupTestApp(t *testing.T) (*App, string) {
+	t.Helper()
 	tmpDir := t.TempDir()
 	t.Setenv("HOME", tmpDir)
+	t.Setenv("HOTAISLE_API_TOKEN", "")
+	t.Setenv("HOTAISLE_DEFAULT_TEAM", "")
 
 	cfg := &config.Config{
 		ApiToken:    "",
@@ -31,6 +36,16 @@ func setupTestApp(t *testing.T) (*App, string) {
 	return app, tmpDir
 }
 
+func setMockSDKClient(t *testing.T, app *App, httpClient *http.Client) {
+	t.Helper()
+	if app.Config != nil && app.Config.ApiToken == "" {
+		app.Config.ApiToken = "test-token"
+	}
+	sdkClient, err := newSDKClient("1.0.0", hotaisle.WithHTTPClient(httpClient))
+	require.NoError(t, err)
+	app.Client = sdkClient
+}
+
 func TestMakeApp(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
@@ -43,7 +58,6 @@ func TestMakeApp(t *testing.T) {
 	assert.GreaterOrEqual(t, len(app.Config.LogLevel), 0)
 
 	assert.NotNil(t, app.Client)
-	assert.NotNil(t, app.Client.Api)
 
 	assert.NotNil(t, app.AppCli)
 	assert.Equal(t, "Manage Hot Aisle resources from your terminal.", app.AppCli.Usage)
@@ -213,3 +227,25 @@ func TestMakeAppDefaultValues(t *testing.T) {
 	assert.NotNil(t, app.AppCli.Action)
 	assert.True(t, app.AppCli.EnableShellCompletion)
 }
+
+func TestUserAgentTransportSetsDefaultUserAgent(t *testing.T) {
+	var captured string
+	rt := userAgentTransport{
+		base: testRoundTripper(func(req *http.Request) (*http.Response, error) {
+			captured = req.Header.Get("User-Agent")
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header)}, nil
+		}),
+		userAgent: "hotaisle/2.0.0",
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://admin.hotaisle.app/api/user/", nil)
+	require.NoError(t, err)
+	resp, err := rt.RoundTrip(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, "hotaisle/2.0.0", captured)
+	assert.Empty(t, req.Header.Get("User-Agent"), "must clone request before setting User-Agent")
+}
+
+type testRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f testRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
