@@ -205,7 +205,7 @@ jobs:
           APT_REPO_DIR: ${{ steps.create-apt-repo.outputs.dir }}
         run: |
           ls -lah "$APT_REPO_DIR"
-          cp -r "$APT_REPO_DIR"/. apt-repo/
+          cp -R "$APT_REPO_DIR"/. apt-repo/
 
           cd apt-repo
 

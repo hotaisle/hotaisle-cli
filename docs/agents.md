@@ -8,13 +8,17 @@ Without a format flag, every command returns human-readable text, even when outp
 
 ## Initial setup
 
-The first API key must come from personal settings in the admin TUI (`ssh admin.hotaisle.app`). An agent cannot create its own first credential through the authenticated API. Supply that token through your secret manager as `HOTAISLE_API_TOKEN`, or pipe it to setup with `--token-stdin`.
+Interactive users can authenticate via `hotaisle login --ssh` (using `ssh-agent` or a local key), `hotaisle login --email ADDRESS` (browser approval link, which mints a CLI API key), or an API key from personal settings in the admin TUI (`ssh admin.hotaisle.app`).
+
+For unattended agents and CI, either supply `HOTAISLE_API_TOKEN` through your secret manager (or pipe it with `--token-stdin`), or authenticate via `ssh-agent` using `hotaisle --json login --ssh --non-interactive --team YOUR_TEAM`:
 
 ```bash
 hotaisle --json setup --non-interactive --team YOUR_TEAM \
   --ssh-key-file ~/.ssh/id_ed25519.pub
 hotaisle --json doctor
 ```
+
+Email login (`--email`) requires human browser verification and is intentionally rejected in `--json` and `--agent` modes. Use `hotaisle logout` to clear saved local credentials.
 
 Use a public `.pub` key, never the private key. Setup reuses an already registered key. Without a public key file, setup checks existing keys and reports `ssh_ready:false` plus a next step if none are registered. A successful setup alone does not guarantee that SSH is ready.
 
@@ -63,7 +67,7 @@ Empty resource, availability, team, member, invitation, and key lists return `[]
 
 Read stderr and the exit code separately from stdout. The [output contract](../README.md#automation-output) documents error categories and exit codes.
 
-`team purchase-credits` can return checkout details or report `approval_requested:true` (HTTP 202). An approval request does not add credits; wait for approval before relying on the balance.
+`team purchase-credits` returns Stripe Checkout details (`checkout_url` and `expires_at`). Credits are added only after payment succeeds.
 
 - Authentication or permission failures: verify the token and its team roles; rerun setup with the intended team.
 - Multiple teams: pass `setup --team HANDLE`; setup will not guess.

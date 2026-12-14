@@ -15,13 +15,13 @@ Every command defaults to human-readable text, including when piped. Always requ
 
 Run `hotaisle --json doctor` to check existing credentials, the default team, balance, and SSH keys. Read its warnings even when it succeeds.
 
-For a new environment, obtain the user's initial API key through personal settings in `ssh admin.hotaisle.app`. Use an available secret manager or secure credential input; do not print tokens into the conversation. Supply `HOTAISLE_API_TOKEN`, then run:
+For a new environment, use `HOTAISLE_API_TOKEN` from a secret manager, pipe a token into `hotaisle --json setup --token-stdin --non-interactive --team TEAM_HANDLE`, or authenticate with a loaded `ssh-agent` key via `hotaisle --agent login --ssh --non-interactive --team TEAM_HANDLE`. Humans in a terminal can also run `hotaisle login --email ADDRESS` (rejected in `--json`/`--agent` modes) to approve sign-in in a browser and mint a saved CLI API key. Do not print tokens into the conversation.
 
 ```sh
 hotaisle --agent login --non-interactive --team TEAM_HANDLE --ssh-key-file ~/.ssh/id_ed25519.pub
 ```
 
-Alternatively pipe the token into `hotaisle --json setup --token-stdin --non-interactive --team TEAM_HANDLE`. Setup saves the token and default team to the selected config file. For ephemeral credentials, set `HOTAISLE_API_TOKEN` and `HOTAISLE_DEFAULT_TEAM` and skip persistence. `--config-file PATH` selects a separate config for both reads and writes.
+Setup saves credentials (or `auth_method: "ssh"` plus key fingerprint without writing a secret to disk) and the default team to the selected config file. Pass `--create-api-key` with `--ssh` to mint and save an API key instead of authenticating via SSH per command. Run `hotaisle logout` to clear saved local credentials. For ephemeral credentials, set `HOTAISLE_API_TOKEN` (or `HOTAISLE_AUTH_METHOD=ssh`) and `HOTAISLE_DEFAULT_TEAM` and skip persistence. `--config-file PATH` selects a separate config for both reads and writes.
 
 `login` is an alias for `setup`. Use `hotaisle whoami` to inspect identity and teams; `hotaisle api-keys` exposes API credential management directly. Multiple accessible teams require an explicit choice. Team administration uses `--handle`; VM and bare metal commands use `--team` or the configured default.
 
@@ -48,7 +48,7 @@ Do not provision, rebuild, delete, or purchase credits beyond the user's authori
 
 Agent/JSON exit codes: 2 invalid input/config, 3 authentication/permission, 4 not found, 5 conflict, 6 temporary network/server failure or rate limiting, 7 timeout, 130 cancellation; 1 covers other failures. JSON errors use `{"error":{"code":...,"message":...,"hint":...,"http_status":...,"retryable":...}}`; Markdown errors expose the same fields. Retry read-only temporary failures with backoff and a deadline. Check whether mutations succeeded before retrying them. Terminal VM states and deadlines end `vm wait`; they do not cancel provisioning or billing.
 
-`team purchase-credits` returns checkout details or `approval_requested:true` when the API requests payment approval (HTTP 202). Approval requested does not mean credits were added; wait for approval before relying on the balance.
+`team purchase-credits` returns Stripe Checkout details (`checkout_url` and `expires_at`). Credits are added only after payment succeeds.
 
 `vm stop` continues billing. `vm delete` deletes data and ends billing, subject to minimum reservation charges. Delete only when that matches the user's intended cleanup, and report any remaining allocated resources.
 

@@ -27,6 +27,7 @@ var configCommands = commandDef{
 						if len(token) == 0 {
 							return invalid("missing token, set HOTAISLE_API_TOKEN")
 						}
+						app.Config.ClearCredentials()
 						app.Config.ApiToken = token
 						err := config.Save(app.Config)
 						if err != nil {

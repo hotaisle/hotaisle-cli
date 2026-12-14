@@ -13,7 +13,24 @@ hotaisle doctor
 hotaisle offers
 ```
 
-Setup guides you through authentication and team selection, verifies access, and offers to register an SSH public key. Get your initial API key using the [admin TUI](#getting-an-api-key). Token entry in a terminal is hidden. Setup never provisions compute or purchases credits.
+Setup guides you through authentication (SSH key via `ssh-agent` or local key file, email approval link, or API token) and team selection, verifies access, and offers to register an SSH public key. Setup never provisions compute or purchases credits.
+
+```bash
+# Authenticate with ssh-agent (or a local ~/.ssh/id_* key) — stores no secret on disk
+hotaisle login --ssh
+
+# Authenticate with a specific key (or matching .pub in ssh-agent)
+hotaisle login --ssh --ssh-identity ~/.ssh/id_ed25519.pub
+
+# Authenticate with ssh-agent once and mint a saved CLI API key
+hotaisle login --ssh --create-api-key --key-label "laptop-cli"
+
+# Authenticate with an email approval link (mints and saves a CLI API key)
+hotaisle login --email you@example.com
+
+# Clear saved local credentials
+hotaisle logout
+```
 
 `login` is an alias for `setup`. `quickstart` (alias `skill`) prints the Markdown skill embedded in your installed binary with its version and commit, without network access or loading credentials. Save that output as `SKILL.md` in your agent's supported skill directory, or pass it directly to the agent.
 
@@ -42,11 +59,17 @@ Setup saves credentials and the default team to the selected configuration file.
 
 ### API-key compatibility
 
-The CLI and Go client's `WithToken` / `SetToken` send `Authorization: Bearer <key>`. Both legacy raw `lookup.secret` keys and typed `ha_ak_lookup.secret` keys work. Existing values prefixed with `Token` or `Bearer` (case-insensitive) are accepted and sent with exactly one `Bearer` prefix; empty credentials send no Authorization header.
+The CLI is built on the official [`github.com/hotaisle/hotaisle-go`](https://github.com/hotaisle/hotaisle-go) SDK and sends `Authorization: Bearer <key>`. Both legacy raw `lookup.secret` keys and typed `ha_ak_lookup.secret` keys work. Existing values prefixed with `Token` or `Bearer` (case-insensitive) are accepted and normalized before authenticating with the SDK; missing or blank credentials fail locally without sending unauthenticated requests.
 
-No credential rotation or configuration rewrite is required: saved values, `HOTAISLE_API_TOKEN`, and `setup --token-stdin` continue to work. Normalization happens only in the HTTP client. If a proxy or request fixture expected a bare credential or the legacy `Token` scheme, update it to expect `Bearer`.
+No credential rotation or configuration rewrite is required: saved values, `HOTAISLE_API_TOKEN`, and `setup --token-stdin` continue to work. Normalization happens only in memory when authenticating. If a proxy or request fixture expected a bare credential or the legacy `Token` scheme, update it to expect `Bearer`.
 
-API-key creation returns the full typed credential once; store it securely. Key-list metadata and management commands continue to use the raw lookup `prefix`, without `ha_ak_`. This CLI uses API keys, not browser access/refresh sessions.
+API-key creation returns the full typed credential once; store it securely. Key-list metadata and management commands continue to use the raw lookup `prefix`, without `ha_ak_`.
+
+### SSH and email login
+
+- **SSH login (`hotaisle login --ssh`)** proves possession of an already-registered SSH key (Ed25519, ECDSA P-256/P-384/P-521, or RSA 2048–8192 bits) using OpenSSH SSHSIG through `hotaisle-go`. It connects to `ssh-agent` (`SSH_AUTH_SOCK`) first, skipping unsupported keys and deduplicating keys already loaded in the agent before falling back to local identity files (`~/.ssh/id_ed25519`, `~/.ssh/id_ecdsa`, `~/.ssh/id_rsa`) or `--ssh-identity PATH`. Use `--ssh-agent-only` to disallow reading private key files on disk. By default, SSH login saves `auth_method: "ssh"` and the matched key's SHA-256 fingerprint (no secret is written to disk) and creates/ends a short-lived session for each command; pass `--create-api-key` to mint and save a CLI API key instead.
+- **Email login (`hotaisle login --email ADDRESS`)** sends a browser approval link, displays the visual request code (`XXXX-XXXX`) to compare against the approval page, waits until you approve in your browser, and mints a labeled CLI API key stored with `0600` permissions in your config file before ending the temporary login session. Email login requires browser approval and is rejected in `--json` and `--agent` modes.
+- **Precedence**: `HOTAISLE_API_TOKEN` always overrides saved credentials; `HOTAISLE_AUTH_METHOD` (`ssh` or `api_key`) overrides the saved authentication method when `HOTAISLE_API_TOKEN` is unset. `hotaisle logout` removes saved credentials from your config file without revoking API keys on the server.
 
 See the [agent guide](docs/agents.md), [GPU inference walkthrough](docs/inference.md), and distributable [agent skill](skills/hotaisle/SKILL.md).
 
@@ -104,7 +127,7 @@ Download the appropriate rpm package from the [Releases page](https://github.com
 
 ### Prerequisites
 
-- Go 1.27.4 or later
+- Go 1.27.5 or later
 - [Just](https://github.com/casey/just) command runner
 - [act](https://github.com/nektos/act) (optional)
 
@@ -142,7 +165,7 @@ Empty lists of resources, teams, members, invitations, and keys return `[]` in J
 
 An empty, `null`, malformed, or unusable resource object is an `invalid_response` error (exit 1), rather than a successful object filled with default values. Zero balances and other valid zero values remain data. Optional fields such as missing rental price quotes retain their meaningful `null` values.
 
-`team purchase-credits` returns checkout details when payment can proceed. If the API instead requests payment approval (HTTP 202), the CLI explicitly reports `approval_requested:true` in structured output and explains that credits have not been added.
+`team purchase-credits` returns Stripe Checkout details (`checkout_url` and `expires_at`). Credits are added only after payment succeeds.
 
 In JSON mode, failures emit a single JSON document to stderr and leave stdout empty:
 
@@ -198,17 +221,17 @@ The existing `Analyze (javascript-typescript)` status check is retained for comp
 ## Project Structure
 ```
 hotaisle-cli/
-├── client/           # API Client implementation (AI generated)
-├── cmd/cli/          # CLI commands and application logic
+├── cmd/cli/          # CLI commands and application logic (backed by github.com/hotaisle/hotaisle-go)
+├── cmd/release-plan/ # Release version planner
 ├── internal/         # Internal packages
-│   ├── api/          # API client
 │   ├── config/       # Configuration management
-│   └── log/          # Logging utilities
-├── test/             # Test files and fixtures
+│   ├── log/          # Logging utilities
+│   └── release/      # Release planning logic
+├── skills/           # Embedded agent skill
+├── test/             # Test helpers and fixtures
 ├── bin/              # Built binaries (generated)
 ├── dist/             # Distribution builds (generated)
 ├── package/          # OS packaging
-├── swagger.json      # Copy of our swagger file. https://admin.hotaisle.app/api/docs/swagger.json
 └── main.go           # Application entry point
 ```
 

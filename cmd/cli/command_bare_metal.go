@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/hotaisle/hotaisle-cli/client"
+	"github.com/hotaisle/hotaisle-go/api"
 
 	"github.com/urfave/cli/v3"
 )
@@ -21,11 +21,19 @@ var bareMetalCommands = commandDef{
 				{Name: "team", Usage: "Team handle", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				servers, err := app.Client.Api.BareMetal().List(ctx, cmd.String("team"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printList(servers, fmt.Sprintf("No bare metal servers were found for team %q.", cmd.String("team")), cmd.String("team"))
+				servers, err := session.ListBareMetalServers(ctx, cmd.String("team"))
+				if err != nil {
+					return err
+				}
+				unwrapped, err := unwrapBMDetails(servers)
+				if err != nil {
+					return err
+				}
+				return app.printList(unwrapped, fmt.Sprintf("No bare metal servers were found for team %q.", cmd.String("team")), cmd.String("team"))
 			},
 		},
 		{
@@ -36,11 +44,18 @@ var bareMetalCommands = commandDef{
 				{Name: "server", Usage: "Server name", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				server, err := app.Client.Api.BareMetal().Get(ctx, cmd.String("team"), cmd.String("server"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printResult(server)
+				server, err := session.GetBareMetalServer(ctx, cmd.String("team"), cmd.String("server"))
+				if err != nil {
+					return err
+				}
+				if err := validateBMDetails(server.BareMetalServerDetails); err != nil {
+					return err
+				}
+				return app.printResult(server.BareMetalServerDetails)
 			},
 		},
 		{
@@ -67,18 +82,25 @@ var bareMetalCommands = commandDef{
 					return fmt.Errorf("invalid disk-gb: %w", err)
 				}
 
-				resp, err := app.Client.Api.BareMetal().Reserve(ctx, cmd.String("team"), client.BareMetalServerReservation{
+				session, err := app.authenticate(ctx)
+				if err != nil {
+					return err
+				}
+				resp, err := session.ReserveBareMetalServer(ctx, cmd.String("team"), api.BareMetalServerReservation{
 					Description: cmd.String("description"),
-					Specs: client.BareMetalServerSpecs{
+					Specs: api.BareMetalServerSpecs{
 						CPUCores:     cpuCores,
 						RAMCapacity:  ramGB,
 						DiskCapacity: diskGB,
 					},
-				})
+				}, false)
 				if err != nil {
 					return err
 				}
-				return app.printResult(resp)
+				if err := validateBMDetails(resp.BareMetalServerDetails); err != nil {
+					return err
+				}
+				return app.printResult(resp.BareMetalServerDetails)
 			},
 		},
 		{
@@ -90,10 +112,11 @@ var bareMetalCommands = commandDef{
 				{Name: "description", Usage: "New description", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				err := app.Client.Api.BareMetal().Update(ctx, cmd.String("team"), cmd.String("server"), client.BareMetalServerUpdate{
-					Description: cmd.String("description"),
-				})
+				session, err := app.authenticate(ctx)
 				if err != nil {
+					return err
+				}
+				if err := session.BareMetalServerSetDescription(ctx, cmd.String("team"), cmd.String("server"), cmd.String("description")); err != nil {
 					return err
 				}
 				return app.success("Server updated successfully")
@@ -107,8 +130,11 @@ var bareMetalCommands = commandDef{
 				{Name: "server", Usage: "Server name", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				err := app.Client.Api.BareMetal().Delete(ctx, cmd.String("team"), cmd.String("server"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
+					return err
+				}
+				if err := session.ReleaseBareMetalServer(ctx, cmd.String("team"), cmd.String("server"), false); err != nil {
 					return err
 				}
 				return app.success("Server deleted successfully")
@@ -121,14 +147,22 @@ var bareMetalCommands = commandDef{
 				{Name: "team", Usage: "Team handle", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				available, err := app.Client.Api.BareMetal().GetAvailable(ctx, cmd.String("team"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				if len(available) == 0 {
+				available, err := session.ListAvailableBareMetalServers(ctx, cmd.String("team"))
+				if err != nil {
+					return err
+				}
+				unwrapped, err := unwrapAvailableBMs(available)
+				if err != nil {
+					return err
+				}
+				if len(unwrapped) == 0 {
 					return app.emptyAvailability("bare metal servers", cmd.String("team"))
 				}
-				return app.printResult(available)
+				return app.printResult(unwrapped)
 			},
 		},
 		{
@@ -143,11 +177,15 @@ var bareMetalCommands = commandDef{
 						{Name: "server", Usage: "Server name", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						state, err := app.Client.Api.BareMetal().GetPowerState(ctx, cmd.String("team"), cmd.String("server"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
 							return err
 						}
-						return app.printResult(state)
+						state, err := session.GetBareMetalServerPowerState(ctx, cmd.String("team"), cmd.String("server"))
+						if err != nil {
+							return err
+						}
+						return app.printResult(api.BareMetalServerPowerState{State: state})
 					},
 				},
 				{
@@ -158,8 +196,11 @@ var bareMetalCommands = commandDef{
 						{Name: "server", Usage: "Server name", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						err := app.Client.Api.BareMetal().PowerOn(ctx, cmd.String("team"), cmd.String("server"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
+							return err
+						}
+						if err := session.BareMetalServerPowerOn(ctx, cmd.String("team"), cmd.String("server")); err != nil {
 							return err
 						}
 						return app.success("Power on command sent")
@@ -173,8 +214,11 @@ var bareMetalCommands = commandDef{
 						{Name: "server", Usage: "Server name", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						err := app.Client.Api.BareMetal().GracefulShutdown(ctx, cmd.String("team"), cmd.String("server"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
+							return err
+						}
+						if err := session.BareMetalServerGracefulShutdown(ctx, cmd.String("team"), cmd.String("server")); err != nil {
 							return err
 						}
 						return app.success("Graceful shutdown command sent")
@@ -188,8 +232,11 @@ var bareMetalCommands = commandDef{
 						{Name: "server", Usage: "Server name", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						err := app.Client.Api.BareMetal().ForceShutdown(ctx, cmd.String("team"), cmd.String("server"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
+							return err
+						}
+						if err := session.BareMetalServerForceShutdown(ctx, cmd.String("team"), cmd.String("server")); err != nil {
 							return err
 						}
 						return app.success("Force shutdown command sent")
@@ -203,8 +250,11 @@ var bareMetalCommands = commandDef{
 						{Name: "server", Usage: "Server name", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						err := app.Client.Api.BareMetal().WarmReboot(ctx, cmd.String("team"), cmd.String("server"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
+							return err
+						}
+						if err := session.BareMetalServerWarmReboot(ctx, cmd.String("team"), cmd.String("server")); err != nil {
 							return err
 						}
 						return app.success("Warm reboot command sent")
@@ -218,8 +268,11 @@ var bareMetalCommands = commandDef{
 						{Name: "server", Usage: "Server name", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						err := app.Client.Api.BareMetal().ColdReboot(ctx, cmd.String("team"), cmd.String("server"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
+							return err
+						}
+						if err := session.BareMetalServerColdReboot(ctx, cmd.String("team"), cmd.String("server")); err != nil {
 							return err
 						}
 						return app.success("Cold reboot command sent")
@@ -233,8 +286,11 @@ var bareMetalCommands = commandDef{
 						{Name: "server", Usage: "Server name", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						err := app.Client.Api.BareMetal().ACReset(ctx, cmd.String("team"), cmd.String("server"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
+							return err
+						}
+						if err := session.BareMetalServerACReset(ctx, cmd.String("team"), cmd.String("server")); err != nil {
 							return err
 						}
 						return app.success("AC reset command sent")
@@ -250,11 +306,18 @@ var bareMetalCommands = commandDef{
 				{Name: "server", Usage: "Server name", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				server, err := app.Client.Api.BareMetal().Reinstall(ctx, cmd.String("team"), cmd.String("server"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printResult(server)
+				server, err := session.BareMetalServerReinstall(ctx, cmd.String("team"), cmd.String("server"))
+				if err != nil {
+					return err
+				}
+				if err := validateBMDetails(server.BareMetalServerDetails); err != nil {
+					return err
+				}
+				return app.printResult(server.BareMetalServerDetails)
 			},
 		},
 		{
@@ -265,11 +328,15 @@ var bareMetalCommands = commandDef{
 				{Name: "server", Usage: "Server name", Required: true},
 			},
 			Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-				url, err := app.Client.Api.BareMetal().GetConsoleURL(ctx, cmd.String("team"), cmd.String("server"))
+				session, err := app.authenticate(ctx)
 				if err != nil {
 					return err
 				}
-				return app.printResult(url)
+				consoleURL, err := session.GetBareMetalServerConsoleURL(ctx, cmd.String("team"), cmd.String("server"))
+				if err != nil {
+					return err
+				}
+				return app.printResult(api.BareMetalServerConsoleURL{URL: consoleURL})
 			},
 		},
 		{
@@ -284,8 +351,11 @@ var bareMetalCommands = commandDef{
 						{Name: "server", Usage: "Server name", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						err := app.Client.Api.BareMetal().EnableSupportAccess(ctx, cmd.String("team"), cmd.String("server"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
+							return err
+						}
+						if err := session.BareMetalServerSetSupportAccess(ctx, cmd.String("team"), cmd.String("server"), true); err != nil {
 							return err
 						}
 						return app.success("Support access enabled")
@@ -299,8 +369,11 @@ var bareMetalCommands = commandDef{
 						{Name: "server", Usage: "Server name", Required: true},
 					},
 					Action: func(app *App, ctx context.Context, cmd *cli.Command) error {
-						err := app.Client.Api.BareMetal().DisableSupportAccess(ctx, cmd.String("team"), cmd.String("server"))
+						session, err := app.authenticate(ctx)
 						if err != nil {
+							return err
+						}
+						if err := session.BareMetalServerSetSupportAccess(ctx, cmd.String("team"), cmd.String("server"), false); err != nil {
 							return err
 						}
 						return app.success("Support access disabled")

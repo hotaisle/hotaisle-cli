@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	jsonv1 "encoding/json"
 	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hotaisle/hotaisle-cli/client"
+	"github.com/hotaisle/hotaisle-go"
 	"github.com/urfave/cli/v3"
 )
 
@@ -49,6 +51,46 @@ type errorDetails struct {
 	Retryable  bool   `json:"retryable"`
 }
 
+func isInvalidResponseError(err error) bool {
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	if _, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*jsonv2.SemanticError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*jsonv1.SyntaxError](err); ok {
+		return true
+	}
+	if _, ok := errors.AsType[*jsonv1.UnmarshalTypeError](err); ok {
+		return true
+	}
+	msg := err.Error()
+	for _, marker := range []string{
+		"API response body exceeds size limit",
+		"multiple JSON values in body",
+		"API key creation response is missing",
+		"bare metal server power state response is missing",
+		"bare metal server console response is missing",
+		"purchase credits response is missing",
+		"billing portal response is missing",
+		"email authentication settings response is missing",
+		"email login initiation returned an unexpected response",
+		"email login response is missing",
+		"email login wait returned an unexpected response",
+		"email login completion returned an unexpected response",
+		"invalid API token pair:",
+		"automatic rebill ",
+	} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 func describeError(err error) (errorDetails, int) {
 	detail := errorDetails{Code: "error", Message: err.Error()}
 	exit := 1
@@ -65,19 +107,28 @@ func describeError(err error) (errorDetails, int) {
 			exit = 3
 		}
 	}
-	if e, ok := errors.AsType[*client.APIError](err); ok {
+	if _, ok := errors.AsType[*hotaisle.ValidationError](err); ok {
+		detail.Code, exit = "invalid_arguments", 2
+	}
+	if e, ok := errors.AsType[*hotaisle.Error](err); ok {
 		detail.HTTPStatus = e.StatusCode
 		switch {
+		case e.StatusCode < 200 || (e.StatusCode >= 300 && e.StatusCode < 400):
+			detail.Code, exit = "invalid_response", 1
+			detail.Message = fmt.Sprintf("invalid API response (status %d): unexpected HTTP status", e.StatusCode)
+			detail.Hint = "The API returned unusable data. Check resource state before retrying a mutation; report persistent failures."
 		case e.StatusCode == 401 || e.StatusCode == 403:
 			detail.Code, exit = "authentication", 3
 			if detail.Hint == "" {
-				detail.Hint = "Run hotaisle setup; check API token and team permissions."
+				detail.Hint = "Run hotaisle login; check API token, SSH key, and team permissions."
 			}
 		case e.StatusCode == 404:
 			detail.Code, exit = "not_found", 4
 		case e.StatusCode == 409:
 			detail.Code, exit = "conflict", 5
-			detail.Hint = "Check resource state and available capacity before trying again."
+			if detail.Hint == "" {
+				detail.Hint = "Check resource state and available capacity before trying again."
+			}
 		case e.StatusCode == 429 || e.StatusCode >= 500:
 			detail.Code, exit, detail.Retryable = "temporary_failure", 6, true
 			detail.Hint = "Retry read-only requests with backoff. Check whether a mutation succeeded before retrying it."
@@ -85,8 +136,13 @@ func describeError(err error) (errorDetails, int) {
 			detail.Code, exit = "invalid_arguments", 2
 		}
 	}
-	if e, ok := errors.AsType[*client.ResponseError](err); ok {
-		detail.Code, detail.HTTPStatus = "invalid_response", e.StatusCode
+	if _, ok := errors.AsType[*hotaisle.CompatibilityError](err); ok {
+		detail.Code, exit = "unsupported_api_version", 1
+		detail.Hint = "Upgrade hotaisle to a version that supports this API server."
+	}
+	if isInvalidResponseError(err) {
+		detail.Code, exit = "invalid_response", 1
+		detail.Message = "invalid API response: unusable response data"
 		detail.Hint = "The API returned unusable data. Check resource state before retrying a mutation; report persistent failures."
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -112,13 +168,24 @@ func reportError(cmd *cli.Command, err error) int {
 		_ = writeMarkdown(cmd.ErrWriter, "Error", detail)
 		return code
 	}
-	message := detail.Message
-	if apiError, ok := errors.AsType[*client.APIError](err); ok {
-		message = strings.Replace(message, apiError.Error(), fmt.Sprintf("API error (status %d): %s", apiError.StatusCode, textAPIMessage(apiError.Message)), 1)
+	_, _ = fmt.Fprintf(cmd.ErrWriter, "Error: %s\n", terminalCell(detail.Message))
+	if validation, ok := errors.AsType[*hotaisle.ValidationError](err); ok {
+		for _, field := range validation.Fields {
+			if field.Detail == "" || strings.Contains(detail.Message, field.Detail) {
+				continue
+			}
+			if field.Pointer != "" {
+				_, _ = fmt.Fprintf(cmd.ErrWriter, "  %s: %s\n", terminalCell(field.Pointer), terminalCell(field.Detail))
+			} else {
+				_, _ = fmt.Fprintf(cmd.ErrWriter, "  %s\n", terminalCell(field.Detail))
+			}
+		}
 	}
-	_, _ = fmt.Fprintf(cmd.ErrWriter, "Error: %s\n", message)
 	if detail.Hint != "" {
 		_, _ = fmt.Fprintln(cmd.ErrWriter, detail.Hint)
+	}
+	if errors.Is(err, context.Canceled) {
+		return 130
 	}
 	return 1
 }

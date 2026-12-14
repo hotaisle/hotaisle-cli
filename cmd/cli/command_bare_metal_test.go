@@ -5,9 +5,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/hotaisle/hotaisle-cli/client"
-	"github.com/hotaisle/hotaisle-cli/internal/api"
 	"github.com/hotaisle/hotaisle-cli/test"
+	"github.com/hotaisle/hotaisle-go/api"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -15,14 +14,14 @@ import (
 func TestBareMetalListCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockServers := []client.BareMetalServerDetails{
+	mockServers := []api.BareMetalServerDetails{
 		{
 			Name: "server-1",
 		},
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/", http.MethodGet, 200, mockServers)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{"team": "test-team"}
 	cmd, err := getCommand(app, bareMetalCommands, "list", flags)
@@ -30,7 +29,7 @@ func TestBareMetalListCommand_Success(t *testing.T) {
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result []client.BareMetalServerDetails
+	var result []api.BareMetalServerDetails
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 	assert.Len(t, result, 1)
@@ -40,12 +39,12 @@ func TestBareMetalListCommand_Success(t *testing.T) {
 func TestBareMetalGetCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockServer := &client.BareMetalServerDetails{
+	mockServer := &api.BareMetalServerDetails{
 		Name: "server-1",
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/", http.MethodGet, 200, mockServer)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":   "test-team",
@@ -56,7 +55,7 @@ func TestBareMetalGetCommand_Success(t *testing.T) {
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.BareMetalServerDetails
+	var result api.BareMetalServerDetails
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 	assert.Equal(t, "server-1", result.Name)
@@ -65,12 +64,12 @@ func TestBareMetalGetCommand_Success(t *testing.T) {
 func TestBareMetalReserveCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockResp := &client.BareMetalServerReservationResponse{
+	mockResp := &api.BareMetalServerReservationResponse{
 		Name: "server-1",
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/", http.MethodPost, 200, mockResp)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":        "test-team",
@@ -84,7 +83,7 @@ func TestBareMetalReserveCommand_Success(t *testing.T) {
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.BareMetalServerReservationResponse
+	var result api.BareMetalServerDetails
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 	assert.Equal(t, "server-1", result.Name)
@@ -94,7 +93,7 @@ func TestBareMetalUpdateCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/", http.MethodPatch, 200, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":        "test-team",
@@ -112,7 +111,7 @@ func TestBareMetalDeleteCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/", http.MethodDelete, 200, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":   "test-team",
@@ -128,14 +127,14 @@ func TestBareMetalDeleteCommand_Success(t *testing.T) {
 func TestBareMetalAvailableCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockAvailable := []client.AvailableBareMetalTypes{
+	mockAvailable := []api.AvailableBareMetalTypes{
 		{
 			Quantity: 5,
 		},
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/available/", http.MethodGet, 200, mockAvailable)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{"team": "test-team"}
 	cmd, err := getCommand(app, bareMetalCommands, "available", flags)
@@ -143,22 +142,22 @@ func TestBareMetalAvailableCommand_Success(t *testing.T) {
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result []client.AvailableBareMetalTypes
+	var result []api.AvailableBareMetalTypes
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 	assert.Len(t, result, 1)
-	assert.Equal(t, int64(5), result[0].Quantity)
+	assert.Equal(t, 5, result[0].Quantity)
 }
 
 func TestBareMetalPowerStatusCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockState := &client.BareMetalServerPowerState{
+	mockState := &api.BareMetalServerPowerState{
 		State: "on",
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/power/", http.MethodGet, 200, mockState)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":   "test-team",
@@ -169,7 +168,7 @@ func TestBareMetalPowerStatusCommand_Success(t *testing.T) {
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.BareMetalServerPowerState
+	var result api.BareMetalServerPowerState
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 	assert.Equal(t, "on", result.State)
@@ -179,7 +178,7 @@ func TestBareMetalPowerOnCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/power/power_on/", http.MethodPost, 200, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":   "test-team",
@@ -196,7 +195,7 @@ func TestBareMetalPowerShutdownCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/power/graceful_shutdown/", http.MethodPost, 200, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":   "test-team",
@@ -213,7 +212,7 @@ func TestBareMetalPowerForceShutdownCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/power/force_shutdown/", http.MethodPost, 200, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":   "test-team",
@@ -230,7 +229,7 @@ func TestBareMetalPowerRebootCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/power/warm_reboot/", http.MethodPost, 200, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":   "test-team",
@@ -247,7 +246,7 @@ func TestBareMetalPowerColdRebootCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/power/cold_reboot/", http.MethodPost, 200, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":   "test-team",
@@ -264,7 +263,7 @@ func TestBareMetalPowerACResetCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/power/ac_reset/", http.MethodPost, 200, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":   "test-team",
@@ -280,12 +279,12 @@ func TestBareMetalPowerACResetCommand_Success(t *testing.T) {
 func TestBareMetalReinstallCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockServer := &client.BareMetalServerDetails{
+	mockServer := &api.BareMetalServerDetails{
 		Name: "server-1",
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/reinstall/", http.MethodPost, 200, mockServer)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":   "test-team",
@@ -296,7 +295,7 @@ func TestBareMetalReinstallCommand_Success(t *testing.T) {
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.BareMetalServerDetails
+	var result api.BareMetalServerDetails
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 	assert.Equal(t, "server-1", result.Name)
@@ -305,12 +304,12 @@ func TestBareMetalReinstallCommand_Success(t *testing.T) {
 func TestBareMetalConsoleCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
-	mockConsole := &client.BareMetalServerConsoleURL{
+	mockConsole := &api.BareMetalServerConsoleURL{
 		URL: "http://console.example.com",
 	}
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/console/", http.MethodPost, 200, mockConsole)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":   "test-team",
@@ -321,7 +320,7 @@ func TestBareMetalConsoleCommand_Success(t *testing.T) {
 
 	output := executeJSONCommand(t, app, cmd)
 
-	var result client.BareMetalServerConsoleURL
+	var result api.BareMetalServerConsoleURL
 	err = json.Unmarshal([]byte(output), &result)
 	assert.NoError(t, err)
 	assert.Equal(t, "http://console.example.com", result.URL)
@@ -331,7 +330,7 @@ func TestBareMetalSupportAccessEnableCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/support_access_enable/", http.MethodPut, 200, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":   "test-team",
@@ -348,7 +347,7 @@ func TestBareMetalSupportAccessDisableCommand_Success(t *testing.T) {
 	app, _ := setupTestApp(t)
 
 	mockClient := test.NewMockHTTPClientWithAssertions(t, "/api/teams/test-team/bare_metal/server-1/support_access_enable/", http.MethodDelete, 200, nil)
-	app.Client = api.NewClient("test-token", "1.0.0", client.WithHTTPClient(mockClient))
+	setMockSDKClient(t, app, mockClient)
 
 	flags := map[string]string{
 		"team":   "test-team",

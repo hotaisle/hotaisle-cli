@@ -2,14 +2,13 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
 
-	"github.com/hotaisle/hotaisle-cli/client"
+	"github.com/hotaisle/hotaisle-go"
+	"github.com/hotaisle/hotaisle-go/api"
 	"github.com/urfave/cli/v3"
 )
 
@@ -53,7 +52,7 @@ func newCommandSSHKeys(app *App) *cli.Command {
 	return cmd
 }
 
-func publicKeyInput(cmd *cli.Command) (string, error) {
+func publicKeyInput(ctx context.Context, cmd *cli.Command) (string, error) {
 	file := cmd.String("file")
 	key := cmd.String("key")
 	inputs := 0
@@ -72,7 +71,7 @@ func publicKeyInput(cmd *cli.Command) (string, error) {
 		return readPublicKey(file)
 	}
 	if cmd.Bool("stdin") {
-		data, err := io.ReadAll(io.LimitReader(cmd.Root().Reader, 65537))
+		data, err := readAllWithContext(ctx, cmd.Root().Reader, 65537)
 		if err != nil {
 			return "", err
 		}
@@ -84,7 +83,7 @@ func publicKeyInput(cmd *cli.Command) (string, error) {
 	return validatePublicKey(key)
 }
 
-func findSSHKey(keys []client.SSHKey, authorizedKey string) *client.SSHKey {
+func findSSHKey(keys []api.SSHKey, authorizedKey string) *api.SSHKey {
 	parts := strings.Fields(authorizedKey)
 	for i, key := range keys {
 		stored := strings.Fields(key.PublicKey)
@@ -96,35 +95,44 @@ func findSSHKey(keys []client.SSHKey, authorizedKey string) *client.SSHKey {
 	return nil
 }
 
-func (app *App) ensureSSHKey(ctx context.Context, key string) (*client.SSHKey, bool, error) {
-	keys, err := app.Client.Api.User().GetSSHKeys(ctx)
+func ensureSSHKey(ctx context.Context, session *hotaisle.Session, key string) (*api.SSHKey, bool, error) {
+	keys, err := session.ListSSHKeys(ctx)
 	if err != nil {
 		return nil, false, err
 	}
-	return app.registerSSHKey(ctx, key, keys)
+	unwrapped, err := unwrapSSHKeys(keys)
+	if err != nil {
+		return nil, false, err
+	}
+	return registerSSHKey(ctx, session, key, unwrapped)
 }
 
-func (app *App) registerSSHKey(ctx context.Context, key string, keys []client.SSHKey) (*client.SSHKey, bool, error) {
+func registerSSHKey(ctx context.Context, session *hotaisle.Session, key string, keys []api.SSHKey) (*api.SSHKey, bool, error) {
 	if existing := findSSHKey(keys, key); existing != nil {
 		return existing, true, nil
 	}
-	added, err := app.Client.Api.User().AddSSHKey(ctx, client.SSHKeyRequest{AuthorizedKey: key})
-	if apiErr, ok := errors.AsType[*client.APIError](err); ok && apiErr.StatusCode == http.StatusConflict {
+	added, err := session.AddSSHKey(ctx, key)
+	if hotaisle.IsStatus(err, http.StatusConflict) {
 		// A concurrent registration is successful only if this account can read
 		// the same key. A key belonging to a different account remains a conflict.
-		if keys, readErr := app.Client.Api.User().GetSSHKeys(ctx); readErr == nil {
-			if existing := findSSHKey(keys, key); existing != nil {
-				return existing, true, nil
+		if current, readErr := session.ListSSHKeys(ctx); readErr == nil {
+			if unwrapped, unwrapErr := unwrapSSHKeys(current); unwrapErr == nil {
+				if existing := findSSHKey(unwrapped, key); existing != nil {
+					return existing, true, nil
+				}
 			}
 		}
 	}
 	if err != nil {
-		if apiErr, ok := errors.AsType[*client.APIError](err); ok && apiErr.StatusCode == http.StatusForbidden {
+		if hotaisle.IsStatus(err, http.StatusForbidden) {
 			return nil, false, problem("authentication", "Use an API token with personal owner permission to register SSH keys.", err)
 		}
 		return nil, false, err
 	}
-	return added, false, nil
+	if err := validateSSHKey(added.SSHKey); err != nil {
+		return nil, false, err
+	}
+	return &added.SSHKey, false, nil
 }
 
 type sshKeyTarget struct {
@@ -138,7 +146,7 @@ func (app *App) addSSHKey(ctx context.Context, cmd *cli.Command) error {
 	if cmd.String("vm") != "" && cmd.String("server") != "" {
 		return invalid("choose either --vm or --server")
 	}
-	key, err := publicKeyInput(cmd)
+	key, err := publicKeyInput(ctx, cmd)
 	if err != nil {
 		return err
 	}
@@ -154,15 +162,23 @@ func (app *App) addSSHKey(ctx context.Context, cmd *cli.Command) error {
 			target.Kind, target.Name = "bm", cmd.String("server")
 		}
 	}
+	session, err := app.authenticate(ctx)
+	if err != nil {
+		return err
+	}
 	if team != "" {
-		user, err := app.Client.Api.User().Get(ctx)
+		user, userTeams, err := session.GetUser(ctx)
 		if err != nil {
 			return err
 		}
-		if err := validateTeam(user.Teams, team); err != nil {
+		userResp, err := buildGetUserResponse(user, userTeams)
+		if err != nil {
 			return err
 		}
-		for _, membership := range user.Teams {
+		if err := validateTeam(userResp.Teams, team); err != nil {
+			return err
+		}
+		for _, membership := range userResp.Teams {
 			if membership.Handle == team && !membership.Invitation && !canUseSSH(membership) {
 				return problem("authentication", "Ask a team owner for the user role; registering a key does not grant team permissions.", fmt.Errorf("account lacks SSH access to team %q", team))
 			}
@@ -171,16 +187,16 @@ func (app *App) addSSHKey(ctx context.Context, cmd *cli.Command) error {
 	if target != nil {
 		// Validate the named instance before mutating the account. SSH metadata
 		// may legitimately be absent until the account has a registered key.
-		if _, err := app.sshAccess(ctx, team, target.Name, target.Kind == "bm"); err != nil {
+		if _, err := sshAccess(ctx, session, team, target.Name, target.Kind == "bm"); err != nil {
 			return err
 		}
 	}
-	registered, existing, err := app.ensureSSHKey(ctx, key)
+	registered, existing, err := ensureSSHKey(ctx, session, key)
 	if err != nil {
 		return err
 	}
 	if target != nil {
-		access, err := app.sshAccess(ctx, team, target.Name, target.Kind == "bm")
+		access, err := sshAccess(ctx, session, team, target.Name, target.Kind == "bm")
 		if err != nil {
 			return fmt.Errorf("key registered, but could not refresh instance SSH details; run hotaisle ssh again: %w", err)
 		}
@@ -192,18 +208,20 @@ func (app *App) addSSHKey(ctx context.Context, cmd *cli.Command) error {
 		}
 	}
 	return app.printResult(struct {
-		Key                *client.SSHKey `json:"key"`
-		AlreadyRegistered  bool           `json:"already_registered"`
-		Scope              string         `json:"scope"`
-		Propagation        string         `json:"propagation"`
-		Target             *sshKeyTarget  `json:"target,omitzero"`
-		GuestLoginVerified bool           `json:"guest_login_verified"`
+		Key                *api.SSHKey   `json:"key"`
+		AlreadyRegistered  bool          `json:"already_registered"`
+		Scope              string        `json:"scope"`
+		Propagation        string        `json:"propagation"`
+		Target             *sshKeyTarget `json:"target,omitzero"`
+		GuestLoginVerified bool          `json:"guest_login_verified"`
 	}{registered, existing, "account", sshKeyPropagation, target, false})
 }
 
-func canUseSSH(team client.UserTeam) bool {
+func canUseSSH(team api.UserTeam) bool {
 	if len(team.EffectiveRoles) > 0 {
-		return slices.Contains(team.EffectiveRoles, "user")
+		return slices.Contains(team.EffectiveRoles, api.RoleUser)
 	}
-	return slices.ContainsFunc(team.Roles, func(role string) bool { return role == "user" || role == "operator" || role == "owner" })
+	return slices.ContainsFunc(team.Roles, func(role string) bool {
+		return role == api.RoleUser || role == api.RoleOperator || role == api.RoleOwner
+	})
 }

@@ -201,3 +201,41 @@ func TestSaveTightensConfigPermissions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), fileInfo.Mode().Perm())
 }
+
+func TestSSHAuthConfigPersistenceAndClearCredentials(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	cfg, err := Load(nil)
+	require.NoError(t, err)
+	assert.False(t, cfg.HasCredentials())
+	assert.Empty(t, cfg.EffectiveAuthMethod())
+
+	cfg.AuthMethod = AuthMethodSSH
+	cfg.SSHKeyFingerprint = "SHA256:example"
+	cfg.SSHIdentity = "~/.ssh/id_ed25519"
+	cfg.SSHAgentOnly = true
+	cfg.DefaultTeam = "devs"
+	require.NoError(t, Save(cfg))
+
+	loaded, err := Load(nil)
+	require.NoError(t, err)
+	assert.True(t, loaded.HasCredentials())
+	assert.Equal(t, AuthMethodSSH, loaded.EffectiveAuthMethod())
+	assert.Equal(t, "SHA256:example", loaded.SSHKeyFingerprint)
+	assert.Equal(t, "~/.ssh/id_ed25519", loaded.SSHIdentity)
+	assert.True(t, loaded.SSHAgentOnly)
+	assert.Equal(t, "devs", loaded.DefaultTeam)
+
+	loaded.ClearCredentials()
+	assert.False(t, loaded.HasCredentials())
+	assert.Empty(t, loaded.EffectiveAuthMethod())
+	assert.Equal(t, "devs", loaded.DefaultTeam)
+	assert.Equal(t, "info", loaded.LogLevel)
+
+	require.NoError(t, Save(loaded))
+	data, err := os.ReadFile(filepath.Join(tmp, Directory, File))
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "ssh_agent_only")
+	assert.NotContains(t, string(data), "auth_method")
+}
