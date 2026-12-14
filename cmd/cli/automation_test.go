@@ -25,8 +25,10 @@ func isolatedHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("HOTAISLE_API_TOKEN", "")
+	t.Setenv("HOTAISLE_AUTH_METHOD", "")
 	t.Setenv("HOTAISLE_CONFIG_FILE", "")
 	t.Setenv("HOTAISLE_DEFAULT_TEAM", "")
+	t.Setenv("SSH_AUTH_SOCK", "")
 	return home
 }
 

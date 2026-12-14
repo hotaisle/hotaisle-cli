@@ -9,9 +9,11 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/hotaisle/hotaisle-cli/internal/config"
 	"github.com/hotaisle/hotaisle-cli/internal/log"
+	"github.com/hotaisle/hotaisle-cli/internal/sshauth"
 	"github.com/hotaisle/hotaisle-go"
 	"github.com/hotaisle/hotaisle-go/api"
 
@@ -56,14 +58,17 @@ type App struct {
 	Client    *hotaisle.Client
 	clientErr error
 
-	session      *hotaisle.Session
-	sessionToken api.APIToken
+	session       *hotaisle.Session
+	sessionToken  api.APIToken
+	sessionMode   string
+	sessionSSHKey string
 }
 
 func makeCommands(app *App) []*cli.Command {
 	return []*cli.Command{
 		newCommandQuickstart(app),
 		newCommandSetup(app),
+		newCommandLogout(app),
 		newCommandDoctor(app),
 		newCommandWhoami(app),
 		newCommandSSHKeys(app),
@@ -206,11 +211,7 @@ func (app *App) defaultTeam() string {
 	return app.Config.DefaultTeam
 }
 
-func (app *App) authenticate(ctx context.Context) (*hotaisle.Session, error) {
-	return app.authenticateWithToken(ctx, app.token())
-}
-
-func (app *App) authenticateWithToken(ctx context.Context, rawToken string) (*hotaisle.Session, error) {
+func (app *App) sdkClient() (*hotaisle.Client, error) {
 	if app.clientErr != nil {
 		return nil, problem("configuration", "Check the API client configuration.", app.clientErr)
 	}
@@ -221,30 +222,119 @@ func (app *App) authenticateWithToken(ctx context.Context, rawToken string) (*ho
 		}
 		app.Client = sdkClient
 	}
+	return app.Client, nil
+}
+
+func (app *App) authenticate(ctx context.Context) (*hotaisle.Session, error) {
+	if envToken := strings.TrimSpace(os.Getenv("HOTAISLE_API_TOKEN")); envToken != "" {
+		return app.authenticateWithToken(ctx, envToken)
+	}
+	if envMethod := strings.ToLower(strings.TrimSpace(os.Getenv("HOTAISLE_AUTH_METHOD"))); envMethod != "" {
+		switch envMethod {
+		case config.AuthMethodSSH:
+			session, _, err := app.authenticateWithSSH(ctx, app.savedSSHOptions(app.AppCli))
+			return session, err
+		case config.AuthMethodAPIKey, "api-key":
+			return app.authenticateWithToken(ctx, app.savedToken())
+		default:
+			return nil, problem("configuration", "Set HOTAISLE_AUTH_METHOD to ssh or api_key.", fmt.Errorf("invalid HOTAISLE_AUTH_METHOD %q", envMethod))
+		}
+	}
+	if app.Config != nil && app.Config.EffectiveAuthMethod() == config.AuthMethodSSH {
+		session, _, err := app.authenticateWithSSH(ctx, app.savedSSHOptions(app.AppCli))
+		return session, err
+	}
+	return app.authenticateWithToken(ctx, app.savedToken())
+}
+
+func (app *App) savedToken() string {
+	if app.Config == nil {
+		return ""
+	}
+	return app.Config.ApiToken
+}
+
+func (app *App) savedSSHOptions(cmd *cli.Command) sshauth.Options {
+	opts := sshauth.Options{}
+	if app.Config != nil {
+		opts.Identity = app.Config.SSHIdentity
+		opts.PreferredFingerprint = app.Config.SSHKeyFingerprint
+		opts.AgentOnly = app.Config.SSHAgentOnly
+	}
+	if file, interactive := interactiveInput(cmd); interactive {
+		opts.Interactive = true
+		opts.PassphrasePrompt = passphrasePrompter(file, app.errWriter())
+	}
+	return opts
+}
+
+func (app *App) authenticateWithToken(ctx context.Context, rawToken string) (*hotaisle.Session, error) {
+	sdkClient, err := app.sdkClient()
+	if err != nil {
+		return nil, err
+	}
 	token := normalizeAPIToken(rawToken)
 	if token == "" {
 		return nil, missingToken()
 	}
-	if app.session != nil && app.sessionToken == token {
+	if app.session != nil && app.sessionMode == config.AuthMethodAPIKey && app.sessionToken == token {
 		return app.session, nil
 	}
 	app.closeSession(ctx)
-	session, err := app.Client.AuthenticateAPIKey(ctx, token)
+	session, err := sdkClient.AuthenticateAPIKey(ctx, token)
 	if err != nil {
 		return nil, err
 	}
 	app.session = session
 	app.sessionToken = token
+	app.sessionMode = config.AuthMethodAPIKey
+	app.sessionSSHKey = ""
 	return session, nil
+}
+
+func (app *App) authenticateWithSSH(ctx context.Context, opts sshauth.Options) (*hotaisle.Session, sshauth.Candidate, error) {
+	sdkClient, err := app.sdkClient()
+	if err != nil {
+		return nil, sshauth.Candidate{}, err
+	}
+	if app.session != nil && app.sessionMode == config.AuthMethodSSH && opts.Identity == "" &&
+		(opts.PreferredFingerprint == "" || opts.PreferredFingerprint == app.sessionSSHKey) {
+		return app.session, sshauth.Candidate{Fingerprint: app.sessionSSHKey}, nil
+	}
+	app.closeSession(ctx)
+	session, candidate, err := sshauth.Authenticate(ctx, sdkClient, opts)
+	if err != nil {
+		return nil, sshauth.Candidate{}, classifySSHError(err)
+	}
+	app.session = session
+	app.sessionToken = ""
+	app.sessionMode = config.AuthMethodSSH
+	app.sessionSSHKey = candidate.Fingerprint
+	return session, candidate, nil
 }
 
 func (app *App) closeSession(ctx context.Context) {
 	if app.session == nil {
 		return
 	}
-	_ = app.session.End(ctx)
+	endCtx := ctx
+	var cancel context.CancelFunc
+	if app.session.SessionHandle() != "" {
+		endCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+	}
+	_ = app.session.End(endCtx)
 	app.session = nil
 	app.sessionToken = ""
+	app.sessionMode = ""
+	app.sessionSSHKey = ""
+}
+
+func (app *App) errWriter() io.Writer {
+	if app.AppCli != nil && app.AppCli.ErrWriter != nil {
+		return app.AppCli.ErrWriter
+	}
+	return os.Stderr
 }
 
 // setupLogging initializes the logging configuration

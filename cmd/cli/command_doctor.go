@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/hotaisle/hotaisle-cli/internal/config"
 	"github.com/hotaisle/hotaisle-go/api"
 	"github.com/urfave/cli/v3"
 )
@@ -50,16 +51,30 @@ func newCommandDoctor(app *App) *cli.Command {
 			}
 			if structuredOutput(cmd) {
 				return app.printResult(struct {
-					Authenticated bool             `json:"authenticated"`
-					Team          string           `json:"team"`
-					SSHKeyCount   int              `json:"ssh_key_count"`
-					Balance       *api.BalanceInfo `json:"balance"`
-					Warnings      []string         `json:"warnings"`
-				}{true, app.defaultTeam(), len(unwrappedKeys), balance, warnings})
+					Authenticated     bool             `json:"authenticated"`
+					AuthMethod        string           `json:"auth_method,omitempty"`
+					SSHKeyFingerprint string           `json:"ssh_key_fingerprint,omitempty"`
+					Team              string           `json:"team"`
+					SSHKeyCount       int              `json:"ssh_key_count"`
+					Balance           *api.BalanceInfo `json:"balance"`
+					Warnings          []string         `json:"warnings"`
+				}{true, app.sessionMode, app.sessionSSHKey, app.defaultTeam(), len(unwrappedKeys), balance, warnings})
+			}
+			authSummary := "OK"
+			switch app.sessionMode {
+			case config.AuthMethodSSH:
+				if app.sessionSSHKey != "" {
+					authSummary = fmt.Sprintf("OK (ssh, %s)", app.sessionSSHKey)
+				} else {
+					authSummary = "OK (ssh)"
+				}
+			case config.AuthMethodAPIKey:
+				authSummary = "OK (api_key)"
 			}
 			if _, err := fmt.Fprintf(
 				app.writer(),
-				"Authentication: OK\nTeam: %s\nRegistered SSH keys: %d\nBalance: %s USD\nCurrent spend: %s USD/hour\n",
+				"Authentication: %s\nTeam: %s\nRegistered SSH keys: %d\nBalance: %s USD\nCurrent spend: %s USD/hour\n",
+				authSummary,
 				app.defaultTeam(),
 				len(unwrappedKeys),
 				textMoney(strconv.FormatInt(balance.AvailableBalance, 10)),

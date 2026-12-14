@@ -14,13 +14,67 @@ const (
 	File      string = "config.json"
 	Path      string = Directory + "/" + File
 	Pretty    string = "~/" + Path
+
+	AuthMethodAPIKey string = "api_key"
+	AuthMethodSSH    string = "ssh"
 )
 
 type Config struct {
-	LogLevel    string `json:"log_level,omitempty" default:"info"`
-	ApiToken    string `json:"api_token"`
-	DefaultTeam string `json:"default_team"`
-	path        string
+	LogLevel          string `json:"log_level,omitempty" default:"info"`
+	AuthMethod        string `json:"auth_method,omitempty"`
+	ApiToken          string `json:"api_token"`
+	SSHKeyFingerprint string `json:"ssh_key_fingerprint,omitempty"`
+	SSHIdentity       string `json:"ssh_identity,omitempty"`
+	SSHAgentOnly      bool   `json:"ssh_agent_only,omitzero"`
+	DefaultTeam       string `json:"default_team"`
+	path              string
+}
+
+// EffectiveAuthMethod returns the configured authentication method, defaulting
+// to AuthMethodAPIKey when an API token is stored without an explicit method.
+func (c *Config) EffectiveAuthMethod() string {
+	if c == nil {
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(c.AuthMethod)) {
+	case AuthMethodSSH:
+		return AuthMethodSSH
+	case AuthMethodAPIKey:
+		if strings.TrimSpace(c.ApiToken) != "" {
+			return AuthMethodAPIKey
+		}
+		return ""
+	default:
+		if strings.TrimSpace(c.ApiToken) != "" {
+			return AuthMethodAPIKey
+		}
+		return ""
+	}
+}
+
+// HasCredentials reports whether any saved authentication configuration is present.
+func (c *Config) HasCredentials() bool {
+	if c == nil {
+		return false
+	}
+	return strings.TrimSpace(c.ApiToken) != "" ||
+		strings.TrimSpace(c.AuthMethod) != "" ||
+		strings.TrimSpace(c.SSHKeyFingerprint) != "" ||
+		strings.TrimSpace(c.SSHIdentity) != "" ||
+		c.SSHAgentOnly
+}
+
+// ClearCredentials clears all saved authentication settings while preserving
+// non-credential preferences such as DefaultTeam and LogLevel.
+func (c *Config) ClearCredentials() {
+	if c == nil {
+		return
+	}
+	c.AuthMethod = ""
+	c.ApiToken = ""
+	c.SSHKeyFingerprint = ""
+	c.SSHIdentity = ""
+	c.SSHAgentOnly = false
 }
 
 func NewConfig() *Config {

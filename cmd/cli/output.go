@@ -77,6 +77,11 @@ func isInvalidResponseError(err error) bool {
 		"purchase credits response is missing",
 		"billing portal response is missing",
 		"email authentication settings response is missing",
+		"email login initiation returned an unexpected response",
+		"email login response is missing",
+		"email login wait returned an unexpected response",
+		"email login completion returned an unexpected response",
+		"invalid API token pair:",
 		"automatic rebill ",
 	} {
 		if strings.Contains(msg, marker) {
@@ -115,7 +120,7 @@ func describeError(err error) (errorDetails, int) {
 		case e.StatusCode == 401 || e.StatusCode == 403:
 			detail.Code, exit = "authentication", 3
 			if detail.Hint == "" {
-				detail.Hint = "Run hotaisle setup; check API token and team permissions."
+				detail.Hint = "Run hotaisle login; check API token, SSH key, and team permissions."
 			}
 		case e.StatusCode == 404:
 			detail.Code, exit = "not_found", 4

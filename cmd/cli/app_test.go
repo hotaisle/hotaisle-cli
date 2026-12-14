@@ -21,7 +21,9 @@ func setupTestApp(t *testing.T) (*App, string) {
 	tmpDir := t.TempDir()
 	t.Setenv("HOME", tmpDir)
 	t.Setenv("HOTAISLE_API_TOKEN", "")
+	t.Setenv("HOTAISLE_AUTH_METHOD", "")
 	t.Setenv("HOTAISLE_DEFAULT_TEAM", "")
+	t.Setenv("SSH_AUTH_SOCK", "")
 
 	cfg := &config.Config{
 		ApiToken:    "",
@@ -101,9 +103,9 @@ func TestMakeAppCommands(t *testing.T) {
 	assert.NotNil(t, app)
 
 	assert.NotNil(t, app.AppCli.Commands)
-	assert.Len(t, app.AppCli.Commands, 13)
+	assert.Len(t, app.AppCli.Commands, 14)
 
-	expectedCommands := []string{"config", "user", "team", "bm", "vm", "setup", "doctor", "ssh-keys", "api-keys", "whoami", "ssh", "rentals", "quickstart"}
+	expectedCommands := []string{"config", "user", "team", "bm", "vm", "setup", "logout", "doctor", "ssh-keys", "api-keys", "whoami", "ssh", "rentals", "quickstart"}
 	commandNames := []string{}
 	for _, cmd := range app.AppCli.Commands {
 		commandNames = append(commandNames, cmd.Name)
@@ -173,7 +175,7 @@ func TestMakeCommands(t *testing.T) {
 
 	commands := makeCommands(app)
 	assert.NotNil(t, commands)
-	assert.Len(t, commands, 13)
+	assert.Len(t, commands, 14)
 
 	expectedCommands := []string{"config", "user", "team", "bm", "vm"}
 	commandNames := []string{}

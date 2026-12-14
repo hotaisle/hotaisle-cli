@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Add SSH login (`hotaisle login --ssh`) with `ssh-agent` (`SSH_AUTH_SOCK`) support, key-type filtering via `hotaisle.SupportedSSHKey`, `--ssh-identity` / `-i` (private key or `.pub` matching an agent key), `--ssh-agent-only`, passphrase prompting for encrypted files not in the agent, saved fingerprint prioritization, and optional `--create-api-key` / `--key-label` minting.
+- Add email-link login (`hotaisle login --email ADDRESS`) with visual request-code (`XXXX-XXXX`) verification, bounded approval waiting (`--timeout`), automatic CLI API key minting with owner and active team roles, and clean session logout.
+- Add interactive authentication method selection to `hotaisle login` / `setup`, `HOTAISLE_AUTH_METHOD` environment override, and `hotaisle logout` to clear saved local credentials.
+
 ### Breaking changes: Hot Aisle Go SDK
 
 - Rebuilt the CLI on top of `github.com/hotaisle/hotaisle-go` (`v0.1.1`) and removed the legacy generated `client/` package, `internal/api/` wrapper, and local `swagger.json` copy.
