@@ -62,7 +62,7 @@ type Options struct {
 	// Interactive allows prompting for encrypted private key passphrases.
 	Interactive bool
 	// PassphrasePrompt reads a passphrase for an encrypted private key file.
-	PassphrasePrompt func(keyPath string) ([]byte, error)
+	PassphrasePrompt func(ctx context.Context, keyPath string) ([]byte, error)
 }
 
 type agentSession struct {
@@ -176,7 +176,7 @@ func authenticateIdentity(
 		if !opts.AgentOnly && strings.HasSuffix(resolved, ".pub") {
 			privatePath := strings.TrimSuffix(resolved, ".pub")
 			if privateData, readErr := readBoundedFile(privatePath); readErr == nil {
-				signer, parseErr := parsePrivateKey(privateData, privatePath, opts)
+				signer, parseErr := parsePrivateKey(ctx, privateData, privatePath, opts)
 				if parseErr != nil {
 					return nil, Candidate{}, parseErr
 				}
@@ -210,7 +210,7 @@ func authenticateIdentity(
 		return nil, Candidate{}, fmt.Errorf("%w: key %s is not loaded in ssh-agent", ErrNoKeys, opts.Identity)
 	}
 
-	signer, err := parsePrivateKey(data, resolved, opts)
+	signer, err := parsePrivateKey(ctx, data, resolved, opts)
 	if err != nil {
 		return nil, Candidate{}, err
 	}
@@ -274,8 +274,11 @@ func authenticateAuto(
 					continue
 				}
 			}
-			signer, err := parsePrivateKey(data, path, opts)
+			signer, err := parsePrivateKey(ctx, data, path, opts)
 			if err != nil {
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return nil, Candidate{}, err
+				}
 				if errors.Is(err, ErrPassphraseRequired) && passphraseErr == nil {
 					passphraseErr = err
 				}
@@ -477,7 +480,7 @@ func peekKeyFileFingerprint(privatePath string, privateData []byte) (string, boo
 	return peekUnencryptedFingerprint(privateData)
 }
 
-func parsePrivateKey(keyData []byte, keyPath string, opts Options) (ssh.Signer, error) {
+func parsePrivateKey(ctx context.Context, keyData []byte, keyPath string, opts Options) (ssh.Signer, error) {
 	signer, err := ssh.ParsePrivateKey(keyData)
 	if err == nil {
 		return signer, nil
@@ -488,8 +491,11 @@ func parsePrivateKey(keyData []byte, keyPath string, opts Options) (ssh.Signer, 
 	if !opts.Interactive || opts.PassphrasePrompt == nil {
 		return nil, fmt.Errorf("%w for %s", ErrPassphraseRequired, keyPath)
 	}
-	passphrase, err := opts.PassphrasePrompt(keyPath)
+	passphrase, err := opts.PassphrasePrompt(ctx, keyPath)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("read passphrase for %s: %w", keyPath, err)
 	}
 	defer clear(passphrase)

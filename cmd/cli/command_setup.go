@@ -58,15 +58,88 @@ func interactiveInput(cmd *cli.Command) (*os.File, bool) {
 	return file, ok && term.IsTerminal(int(file.Fd())) && !cmd.Bool("non-interactive") && !structuredOutput(cmd)
 }
 
-func prompt(reader *bufio.Reader, writer io.Writer, message string) (string, error) {
+func prompt(ctx context.Context, reader *bufio.Reader, writer io.Writer, message string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if _, err := fmt.Fprint(writer, message); err != nil {
 		return "", err
 	}
-	line, err := reader.ReadString('\n')
-	if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
-		return "", err
+	type readResult struct {
+		line string
+		err  error
 	}
-	return strings.TrimSpace(line), nil
+	done := make(chan readResult, 1)
+	go func() {
+		line, err := reader.ReadString('\n')
+		done <- readResult{line, err}
+	}()
+	select {
+	case res := <-done:
+		if res.err != nil && (!errors.Is(res.err, io.EOF) || len(res.line) == 0) {
+			if errors.Is(res.err, io.EOF) {
+				_, _ = fmt.Fprintln(writer)
+			}
+			return "", res.err
+		}
+		return strings.TrimSpace(res.line), nil
+	case <-ctx.Done():
+		_, _ = fmt.Fprintln(writer)
+		return "", ctx.Err()
+	}
+}
+
+func readPassword(ctx context.Context, file *os.File, errWriter io.Writer) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	fd := int(file.Fd())
+	oldState, stateErr := term.GetState(fd)
+
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	done := make(chan readResult, 1)
+	go func() {
+		data, err := term.ReadPassword(fd)
+		done <- readResult{data, err}
+	}()
+	select {
+	case res := <-done:
+		_, _ = fmt.Fprintln(errWriter)
+		if res.err != nil {
+			return nil, res.err
+		}
+		return res.data, nil
+	case <-ctx.Done():
+		if stateErr == nil {
+			_ = term.Restore(fd, oldState)
+		}
+		_, _ = fmt.Fprintln(errWriter)
+		return nil, ctx.Err()
+	}
+}
+
+func readAllWithContext(ctx context.Context, r io.Reader, limit int64) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	done := make(chan readResult, 1)
+	go func() {
+		data, err := io.ReadAll(io.LimitReader(r, limit))
+		done <- readResult{data, err}
+	}()
+	select {
+	case res := <-done:
+		return res.data, res.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (app *App) resolveSetupMethod(
@@ -142,7 +215,7 @@ func (app *App) resolveSetupMethod(
 	_, _ = fmt.Fprintln(cmd.ErrWriter, "  1. SSH key (ssh-agent or local key)")
 	_, _ = fmt.Fprintln(cmd.ErrWriter, "  2. Email link")
 	_, _ = fmt.Fprintln(cmd.ErrWriter, "  3. API token")
-	choice, err := prompt(reader, cmd.ErrWriter, fmt.Sprintf("Method [%s]: ", defaultChoice))
+	choice, err := prompt(ctx, reader, cmd.ErrWriter, fmt.Sprintf("Method [%s]: ", defaultChoice))
 	if err != nil {
 		return "", "", err
 	}
@@ -153,7 +226,7 @@ func (app *App) resolveSetupMethod(
 	case "1", "ssh":
 		return loginMethodSSH, "", nil
 	case "2", "email":
-		rawEmail, err := prompt(reader, cmd.ErrWriter, "Email address: ")
+		rawEmail, err := prompt(ctx, reader, cmd.ErrWriter, "Email address: ")
 		if err != nil {
 			return "", "", err
 		}
@@ -211,7 +284,7 @@ func (app *App) setup(ctx context.Context, cmd *cli.Command) error {
 			if file != nil && term.IsTerminal(int(file.Fd())) {
 				return invalid("--token-stdin requires piped input; run setup without it for a hidden token prompt")
 			}
-			data, err := io.ReadAll(io.LimitReader(reader, 65537))
+			data, err := readAllWithContext(ctx, reader, 65537)
 			if err != nil {
 				return err
 			}
@@ -221,8 +294,7 @@ func (app *App) setup(ctx context.Context, cmd *cli.Command) error {
 			token = strings.TrimSpace(string(data))
 		} else if token == "" && interactive {
 			_, _ = fmt.Fprint(cmd.ErrWriter, "Create an API key in personal settings via ssh admin.hotaisle.app.\nAPI token (hidden): ")
-			data, err := term.ReadPassword(int(file.Fd()))
-			_, _ = fmt.Fprintln(cmd.ErrWriter)
+			data, err := readPassword(ctx, file, cmd.ErrWriter)
 			if err != nil {
 				return err
 			}
@@ -293,7 +365,7 @@ func (app *App) setup(ctx context.Context, cmd *cli.Command) error {
 		for _, t := range teams {
 			_, _ = fmt.Fprintf(cmd.ErrWriter, "  %s (%s)\n", t.Handle, t.Name)
 		}
-		team, err = prompt(reader, cmd.ErrWriter, "Default team handle: ")
+		team, err = prompt(ctx, reader, cmd.ErrWriter, "Default team handle: ")
 		if err != nil {
 			return err
 		}
@@ -314,7 +386,7 @@ func (app *App) setup(ctx context.Context, cmd *cli.Command) error {
 	}
 	keyFile := cmd.String("ssh-key-file")
 	if keyFile == "" && len(keys) == 0 && interactive {
-		keyFile, err = prompt(reader, cmd.ErrWriter, "SSH public key file (Enter to skip): ")
+		keyFile, err = prompt(ctx, reader, cmd.ErrWriter, "SSH public key file (Enter to skip): ")
 		if err != nil {
 			return err
 		}

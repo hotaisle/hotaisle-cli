@@ -17,7 +17,6 @@ import (
 	"github.com/hotaisle/hotaisle-go"
 	"github.com/hotaisle/hotaisle-go/api"
 	"github.com/urfave/cli/v3"
-	"golang.org/x/term"
 )
 
 const (
@@ -137,17 +136,12 @@ func (app *App) authenticateWithEmail(ctx context.Context, cmd *cli.Command, ema
 	return session, nil
 }
 
-func passphrasePrompter(file *os.File, errWriter io.Writer) func(string) ([]byte, error) {
-	return func(keyPath string) ([]byte, error) {
+func passphrasePrompter(file *os.File, errWriter io.Writer) func(context.Context, string) ([]byte, error) {
+	return func(ctx context.Context, keyPath string) ([]byte, error) {
 		if _, err := fmt.Fprintf(errWriter, "Enter passphrase for %s: ", keyPath); err != nil {
 			return nil, err
 		}
-		passphrase, err := term.ReadPassword(int(file.Fd()))
-		_, _ = fmt.Fprintln(errWriter)
-		if err != nil {
-			return nil, err
-		}
-		return passphrase, nil
+		return readPassword(ctx, file, errWriter)
 	}
 }
 

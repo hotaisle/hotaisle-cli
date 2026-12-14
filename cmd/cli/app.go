@@ -21,11 +21,14 @@ import (
 )
 
 func Run() {
-	// Create a base context that will be canceled on signal
+	// Cancel context on the first interrupt/termination signal, then restore
+	// default OS signal handling so a second Ctrl+C exits immediately.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	stopAfterCancel := context.AfterFunc(ctx, stop)
+	defer stopAfterCancel()
 
 	code := Execute(ctx, os.Args, os.Stdout, os.Stderr)
-	stop()
 	if code != 0 {
 		os.Exit(code)
 	}

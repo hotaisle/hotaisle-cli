@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json/v2"
@@ -18,7 +20,9 @@ import (
 	"time"
 
 	"github.com/hiddeco/sshsig"
+	appcli "github.com/hotaisle/hotaisle-cli/cmd/cli"
 	"github.com/hotaisle/hotaisle-cli/test"
+	"github.com/hotaisle/hotaisle-go"
 	"github.com/hotaisle/hotaisle-go/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -614,4 +618,36 @@ func TestSSHLoginFailurePreservesConfigAndConfigSetTokenClearsSSHMode(t *testing
 	assert.Empty(t, parsed["auth_method"])
 	assert.Empty(t, parsed["ssh_key_fingerprint"])
 	assert.Empty(t, parsed["ssh_identity"])
+}
+
+func TestSetupTokenStdinCancelsOnContextCancel(t *testing.T) {
+	home := isolatedHome(t)
+	pr, pw := io.Pipe()
+	t.Cleanup(func() {
+		_ = pw.Close()
+		_ = pr.Close()
+	})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	var stdout, stderr bytes.Buffer
+	cmd := appcli.NewCommand(hotaisle.WithHTTPClient(test.NewMockHTTPClient(noNetwork(t))))
+	cmd.Reader = pr
+	cmd.Writer, cmd.ErrWriter = &stdout, &stderr
+
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.Run(ctx, []string{"hotaisle", "setup", "--token-stdin"})
+	}()
+
+	time.Sleep(15 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("setup --token-stdin did not exit promptly after context cancellation")
+	}
+	_, err := os.Stat(filepath.Join(home, ".hotaisle"))
+	assert.True(t, os.IsNotExist(err))
 }

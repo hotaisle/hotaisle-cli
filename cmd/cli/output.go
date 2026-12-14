@@ -184,6 +184,9 @@ func reportError(cmd *cli.Command, err error) int {
 	if detail.Hint != "" {
 		_, _ = fmt.Fprintln(cmd.ErrWriter, detail.Hint)
 	}
+	if errors.Is(err, context.Canceled) {
+		return 130
+	}
 	return 1
 }
 

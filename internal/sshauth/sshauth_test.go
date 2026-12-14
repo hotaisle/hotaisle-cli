@@ -1,6 +1,7 @@
 package sshauth_test
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -273,7 +274,7 @@ func TestAuthenticateIdentityPrefersAgentForEncryptedKeyWithPubFile(t *testing.T
 	session, candidate, err := sshauth.Authenticate(t.Context(), client, sshauth.Options{
 		Identity:    keyPath,
 		Interactive: true,
-		PassphrasePrompt: func(string) ([]byte, error) {
+		PassphrasePrompt: func(context.Context, string) ([]byte, error) {
 			prompted = true
 			return nil, errors.New("should not prompt when key is in ssh-agent")
 		},
@@ -327,7 +328,7 @@ func TestAuthenticateEncryptedPrivateKeyPromptsWhenInteractiveAndFailsWhenNot(t 
 	session, candidate, err := sshauth.Authenticate(t.Context(), client, sshauth.Options{
 		Identity:    keyPath,
 		Interactive: true,
-		PassphrasePrompt: func(path string) ([]byte, error) {
+		PassphrasePrompt: func(_ context.Context, path string) ([]byte, error) {
 			assert.Equal(t, keyPath, path)
 			return []byte("correct-pass"), nil
 		},
@@ -336,6 +337,19 @@ func TestAuthenticateEncryptedPrivateKeyPromptsWhenInteractiveAndFailsWhenNot(t 
 	_ = session.End(t.Context())
 	assert.Equal(t, keyPath, candidate.Source)
 	assert.Equal(t, ssh.FingerprintSHA256(pub), candidate.Fingerprint)
+
+	// Canceling context during PassphrasePrompt returns context.Canceled immediately.
+	cancelCtx, cancel := context.WithCancel(t.Context())
+	_, _, err = sshauth.Authenticate(cancelCtx, client, sshauth.Options{
+		Identity:    keyPath,
+		Interactive: true,
+		PassphrasePrompt: func(ctx context.Context, _ string) ([]byte, error) {
+			cancel()
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	})
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestAuthenticateFallsBackToDefaultKeyFileAndDeduplicatesAgentKeys(t *testing.T) {

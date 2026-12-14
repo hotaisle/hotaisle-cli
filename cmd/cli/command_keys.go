@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -53,7 +52,7 @@ func newCommandSSHKeys(app *App) *cli.Command {
 	return cmd
 }
 
-func publicKeyInput(cmd *cli.Command) (string, error) {
+func publicKeyInput(ctx context.Context, cmd *cli.Command) (string, error) {
 	file := cmd.String("file")
 	key := cmd.String("key")
 	inputs := 0
@@ -72,7 +71,7 @@ func publicKeyInput(cmd *cli.Command) (string, error) {
 		return readPublicKey(file)
 	}
 	if cmd.Bool("stdin") {
-		data, err := io.ReadAll(io.LimitReader(cmd.Root().Reader, 65537))
+		data, err := readAllWithContext(ctx, cmd.Root().Reader, 65537)
 		if err != nil {
 			return "", err
 		}
@@ -147,7 +146,7 @@ func (app *App) addSSHKey(ctx context.Context, cmd *cli.Command) error {
 	if cmd.String("vm") != "" && cmd.String("server") != "" {
 		return invalid("choose either --vm or --server")
 	}
-	key, err := publicKeyInput(cmd)
+	key, err := publicKeyInput(ctx, cmd)
 	if err != nil {
 		return err
 	}
