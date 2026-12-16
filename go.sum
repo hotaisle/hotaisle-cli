@@ -4,8 +4,8 @@ github.com/dunglas/httpsfv v1.1.2 h1:432E+FKy2DLMbVcZeAnOuM7nhyJ4vTiH7b9iXJ/Dkmc
 github.com/dunglas/httpsfv v1.1.2/go.mod h1:zID2mqw9mFsnt7YC3vYQ9/cjq30q41W+1AnDwH8TiMg=
 github.com/hiddeco/sshsig v0.2.0 h1:gMWllgKCITXdydVkDL+Zro0PU96QI55LwUwebSwNTSw=
 github.com/hiddeco/sshsig v0.2.0/go.mod h1:nJc98aGgiH6Yql2doqH4CTBVHexQA40Q+hMMLHP4EqE=
-github.com/hotaisle/hotaisle-go v0.1.1 h1:Z04EbsIBriMtz/Z/nGu5vUQuMrzJmDzD7IqELZLJexE=
-github.com/hotaisle/hotaisle-go v0.1.1/go.mod h1:NSvDb/0FIOqlApu+WcVGklcihi3JCbMvO0sEV2AQBdw=
+github.com/hotaisle/hotaisle-go v0.1.2 h1:3b7/TXtVhN9ba6xcE8vPWr4iWeioREsNWcfpsBpqD0Y=
+github.com/hotaisle/hotaisle-go v0.1.2/go.mod h1:NSvDb/0FIOqlApu+WcVGklcihi3JCbMvO0sEV2AQBdw=
 github.com/lestrrat-go/dsig v1.4.0 h1:g7LUjK8cT74A5DzBXJI5HzsJuLhoYN0Wzj4nuOMIrH8=
 github.com/lestrrat-go/dsig v1.4.0/go.mod h1:I8Nddg/vN2cUl/h8N7SRRApLnNNeyZPIqLYpvpOtGGo=
 github.com/lestrrat-go/jwx/v4 v4.6.0 h1:Gq/JIOqNb/Fl3Oug5Ylfu/OUNLAnXQM+A8dMOPn4OIc=

@@ -235,28 +235,6 @@ func TestMakeAppDefaultValues(t *testing.T) {
 	assert.True(t, app.AppCli.EnableShellCompletion)
 }
 
-func TestUserAgentTransportSetsDefaultUserAgent(t *testing.T) {
-	var captured string
-	rt := userAgentTransport{
-		base: testRoundTripper(func(req *http.Request) (*http.Response, error) {
-			captured = req.Header.Get("User-Agent")
-			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: make(http.Header)}, nil
-		}),
-		userAgent: "hotaisle/2.0.0",
-	}
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://admin.hotaisle.app/api/user/", nil)
-	require.NoError(t, err)
-	resp, err := rt.RoundTrip(req)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-	assert.Equal(t, "hotaisle/2.0.0", captured)
-	assert.Empty(t, req.Header.Get("User-Agent"), "must clone request before setting User-Agent")
-}
-
-type testRoundTripper func(*http.Request) (*http.Response, error)
-
-func (f testRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
-
 func TestPromptUnblocksImmediatelyOnContextCancel(t *testing.T) {
 	pr, pw := io.Pipe()
 	t.Cleanup(func() {

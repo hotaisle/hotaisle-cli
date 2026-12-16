@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/hiddeco/sshsig v0.2.0
-	github.com/hotaisle/hotaisle-go v0.1.1
+	github.com/hotaisle/hotaisle-go v0.1.2
 	github.com/phsym/console-slog v0.3.1
 	github.com/stretchr/testify v1.12.1
 	github.com/urfave/cli/v3 v3.15.2
