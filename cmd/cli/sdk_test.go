@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	appcli "github.com/hotaisle/hotaisle-cli/cmd/cli"
 	"github.com/hotaisle/hotaisle-cli/test"
 	"github.com/hotaisle/hotaisle-go"
 	"github.com/hotaisle/hotaisle-go/api"
@@ -35,6 +36,7 @@ func TestAPIKeyAuthorizationNormalizationAndHeaders(t *testing.T) {
 				assert.Equal(t, "1", req.Header.Get(api.HeaderAPIVersion))
 				assert.Equal(t, "1", req.Header.Get(api.HeaderAPIRevision))
 				assert.Equal(t, hotaisle.SDKVersion, req.Header.Get(api.HeaderSDKVersion))
+				assert.Equal(t, "hotaisle/"+appcli.Version, req.Header.Get("User-Agent"))
 				if req.URL.Path == "/api/user/" {
 					return test.NewOkResponse(), nil
 				}

@@ -12,29 +12,13 @@ import (
 
 const defaultHTTPTimeout = 30 * time.Second
 
-type userAgentTransport struct {
-	base      http.RoundTripper
-	userAgent string
-}
-
-func (t userAgentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if t.userAgent != "" && req.Header.Get("User-Agent") == "" {
-		req = req.Clone(req.Context())
-		req.Header.Set("User-Agent", t.userAgent)
-	}
-	return t.base.RoundTrip(req)
-}
-
 func newSDKClient(version string, opts ...hotaisle.Option) (*hotaisle.Client, error) {
-	defaultHTTP := &http.Client{
-		Timeout: defaultHTTPTimeout,
-		Transport: userAgentTransport{
-			base:      http.DefaultTransport,
-			userAgent: "hotaisle/" + version,
-		},
-	}
-	allOpts := make([]hotaisle.Option, 0, len(opts)+1)
-	allOpts = append(allOpts, hotaisle.WithHTTPClient(defaultHTTP))
+	defaultHTTP := &http.Client{Timeout: defaultHTTPTimeout}
+	allOpts := make([]hotaisle.Option, 0, len(opts)+2)
+	allOpts = append(allOpts,
+		hotaisle.WithHTTPClient(defaultHTTP),
+		hotaisle.WithUserAgent("hotaisle/"+version),
+	)
 	allOpts = append(allOpts, opts...)
 	return hotaisle.NewClient(allOpts...)
 }
