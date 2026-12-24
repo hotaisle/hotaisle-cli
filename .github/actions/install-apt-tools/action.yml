@@ -3,21 +3,30 @@ description: Install the pinned APT builder and checksum-verified reprepro on Ub
 runs:
   using: composite
   steps:
-    - name: Download and install reprepro
+    - name: Download and install reprepro and uv
       shell: bash
       run: |
-        REPREPRO_DEB="$(mktemp --suffix=.deb)"
-        trap 'rm -f "$REPREPRO_DEB"' EXIT
-        curl --fail --show-error --location \
-          --proto '=https' --proto-redir '=https' \
-          --connect-timeout 10 --max-time 60 \
-          --retry 3 --retry-max-time 120 \
-          --output "$REPREPRO_DEB" \
-          https://deb.debian.org/debian/pool/main/r/reprepro/reprepro_5.5.1-1_amd64.deb
-        echo "4345c803b84796eac3ac802bee982049fa85a4d3c590cbf24c3e408543b01dcc  $REPREPRO_DEB" | sha256sum --check -
+        tools="$(mktemp -d "$RUNNER_TEMP/apt-tools.XXXXXXXX")"
+        download() {
+          curl --fail --show-error --location \
+            --proto '=https' --proto-redir '=https' \
+            --connect-timeout 10 --max-time 60 \
+            --retry 3 --retry-max-time 120 \
+            --output "$tools/$1" "$2"
+          echo "$3  $tools/$1" | sha256sum --check -
+        }
+        download reprepro.deb \
+          https://deb.debian.org/debian/pool/main/r/reprepro/reprepro_5.5.1-1_amd64.deb \
+          4345c803b84796eac3ac802bee982049fa85a4d3c590cbf24c3e408543b01dcc
+        download uv.tar.gz \
+          https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz \
+          5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
+
+        tar -xzf "$tools/uv.tar.gz" -C "$tools" uv-x86_64-unknown-linux-gnu/uv
+        echo "$tools/uv-x86_64-unknown-linux-gnu" >> "$GITHUB_PATH"
 
         sudo apt-get update
-        sudo apt-get install --yes "$REPREPRO_DEB"
+        sudo apt-get install --yes "$tools/reprepro.deb"
         reprepro --version
 
     - name: Checkout pinned APT repository builder
@@ -27,11 +36,3 @@ runs:
         ref: 38fb34edc6d4cb1d2d82bd9c42157e8411248017 # v4.0
         path: .apt-repo-action
         persist-credentials: false
-
-    - name: Install uv for the APT builder
-      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      with:
-        version: 0.14.0
-        checksum: 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9
-        enable-cache: false
-        add-problem-matchers: false
