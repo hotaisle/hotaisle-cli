@@ -20,9 +20,6 @@ jobs:
       - name: Install pinned APT repository tooling
         uses: ./.github/actions/install-apt-tools
 
-      - name: Verify APT repository version retention
-        run: bash .github/scripts/check-apt-tools.sh
-
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -38,3 +35,6 @@ jobs:
 
       - name: Run all the ci things
         run: just ci
+
+      - name: Verify APT signatures and version retention
+        run: bash .github/scripts/check-apt-tools.sh
