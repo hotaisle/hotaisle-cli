@@ -95,9 +95,11 @@ git push origin main
 
 ### 6. Create Repository Files
 
-The release workflow uses the SHA-pinned `import.sh` and `repo.sh` scripts from `morph027/apt-repo-action` v3.10. Both CI and release install reprepro 5.5.1-1 through [the shared APT tooling action](.github/actions/install-apt-tools/action.yml), using Debian's official archive and a pinned SHA-256 checksum. This package comes from [Debian experimental](https://packages.debian.org/experimental/reprepro), not Debian stable, and requires Ubuntu 26.04 libraries on the publishing runner. It is retained for the required multiple-version support.
+CI and release use [the shared APT tooling action](.github/actions/install-apt-tools/action.yml) to install the SHA-pinned `morph027/apt-repo-action` v4.0 builder, uv, and reprepro 5.5.1-1. The builder runs with its locked Python dependencies. The checksum-verified reprepro package comes from [Debian experimental](https://packages.debian.org/experimental/reprepro), not Debian stable, and requires Ubuntu 26.04 libraries for multiple-version support.
 
-CI checks that the installed tool retains multiple package versions and honors its configured limit. Release installs the tooling before publishing the tag and artifacts; the production repository retains the ten newest versions with `LIMIT: 10`.
+CI signs a temporary APT repository with a disposable GPG key, imports its packages into a new build, and checks that only the newest versions are retained. It verifies both `InRelease` and `Release.gpg` using the test public key. Pull requests do not need the production signing key.
+
+Release imports the existing packages for all three architectures before publishing the tag and artifacts. If the import fails, publication stops rather than dropping older versions from the index. The signed production repository retains the ten newest versions with `LIMIT: 10`.
 
 ## User Installation Instructions
 

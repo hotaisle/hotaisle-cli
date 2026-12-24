@@ -18,6 +18,8 @@ jobs:
   build:
     if: ${{ github.event_name == 'push' && !github.event.act }} # skip during local actions testing and manual attestation
     runs-on: ubuntu-26.04
+    env:
+      APT_REPO_URL: https://hotaisle.github.io/apt-repo
     outputs:
       released: ${{ steps.publish.outputs.released }}
       new_tag: ${{ steps.plan.outputs.new_tag }}
@@ -26,7 +28,7 @@ jobs:
     steps:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
         with:
-          just-version: 1.59.0
+          just-version: 1.60.0
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +60,13 @@ jobs:
         if: ${{ steps.plan.outputs.release_needed == 'true' }}
         uses: ./.github/actions/install-apt-tools
 
+      - name: Import existing APT packages
+        if: ${{ steps.plan.outputs.release_needed == 'true' }}
+        id: import-apt
+        env:
+          IMPORT_FROM_REPO: deb [arch=amd64,arm64,armhf] ${{ env.APT_REPO_URL }} stable main
+        run: .apt-repo-action/bin/import.sh
+
       - name: Build release artifacts
         if: ${{ steps.plan.outputs.release_needed == 'true' }}
         env:
@@ -67,7 +76,7 @@ jobs:
       - name: Create release token
         if: ${{ steps.plan.outputs.release_needed == 'true' }}
         id: release-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -94,7 +103,7 @@ jobs:
       - name: Create Homebrew repository token
         if: ${{ steps.publish.outputs.released == 'true' }}
         id: homebrew-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -136,7 +145,7 @@ jobs:
       - name: Create APT repository token
         if: ${{ steps.publish.outputs.released == 'true' }}
         id: apt-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -159,35 +168,14 @@ jobs:
           mkdir -p dist-deb
           cp dist-pkg/*.deb dist-deb
 
-      - name: Checkout pinned APT repository builder
-        if: ${{ steps.publish.outputs.released == 'true' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: morph027/apt-repo-action
-          ref: b891498be5731844ce362eec9c07e929fe68f4fa # v3.10
-          path: .apt-repo-action
-          persist-credentials: false
-
-      - name: Install nfpm for APT repository
-        if: ${{ steps.publish.outputs.released == 'true' }}
-        run: install -m 0755 "$(go env GOPATH)/bin/nfpm" /tmp/nfpm
-
-      - name: Import existing APT packages
-        if: ${{ steps.publish.outputs.released == 'true' }}
-        working-directory: dist-deb
-        env:
-          IMPORT_FROM_REPO: |
-            deb-amd64 https://hotaisle.github.io/apt-repo stable main
-            deb-arm64 https://hotaisle.github.io/apt-repo stable main
-            deb-armhf https://hotaisle.github.io/apt-repo stable main
-          IMPORT_FROM_REPO_FAILURE_ALLOW: "true"
-        run: ../.apt-repo-action/import.sh
-
       - name: Create APT repository
         if: ${{ steps.publish.outputs.released == 'true' }}
         id: create-apt-repo
         env:
           REPO_NAME: apt-repo
+          IMPORT_DIR: ${{ steps.import-apt.outputs.dir }}
+          PUBLISHED_URL: ${{ env.APT_REPO_URL }}
+          NFPM: nfpm
           SIGNING_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
           SIGNING_KEY_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
           SCAN_DIR: dist-deb
@@ -195,7 +183,7 @@ jobs:
           CODENAME: stable
           COMPONENTS: main
           ARCHITECTURES: amd64 arm64 armhf
-        run: .apt-repo-action/repo.sh
+        run: .apt-repo-action/bin/repo.sh
 
       - name: Push to APT repository
         if: ${{ steps.publish.outputs.released == 'true' }}
@@ -219,7 +207,7 @@ jobs:
       - name: Create RPM repository token
         if: ${{ steps.publish.outputs.released == 'true' }}
         id: rpm-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
