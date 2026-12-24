@@ -214,13 +214,16 @@ Merging a PR into `main` triggers the GitHub Actions release workflow. A Go plan
 
 CI builds the artifacts and uses `gh` with the existing GitHub App token to publish the tag and release at the exact built commit. It then updates the Homebrew, APT, and RPM repositories and attests the published artifacts. The repository's build and release tooling uses Go and Just; it has no npm dependencies.
 
-Run `just release-check` to test version selection and migration notes, and `just workflow-check` to validate GitHub Actions with actionlint. To preview a release locally, run `go run ./cmd/release-plan --notes-file /tmp/hotaisle-release-notes.md`. The planner only reads Git history and writes the requested preview files. Publishing runs exclusively in CI; `just release` only builds and checks artifacts.
+Before pushing workflow or composite action changes, run `just workflow-check`. It runs actionlint and checks `uses:` references in `.github` against a local copy of the repository's Actions allowlist and full commit SHA requirement. If the repository policy changes, update `cmd/check-actions` to match.
+
+Run `just release-check` to test version selection and migration notes. To preview a release locally, run `go run ./cmd/release-plan --notes-file /tmp/hotaisle-release-notes.md`. The planner only reads Git history and writes the requested preview files. Publishing runs exclusively in CI; `just release` only builds and checks artifacts.
 
 The existing `Analyze (javascript-typescript)` status check is retained for compatibility with repository branch rules. It verifies that no JavaScript or TypeScript sources remain; the other CodeQL checks continue analyzing the workflows, Go code, and Homebrew formula.
 
 ## Project Structure
 ```
 hotaisle-cli/
+├── cmd/check-actions/ # Offline GitHub Actions policy check
 ├── cmd/cli/          # CLI commands and application logic (backed by github.com/hotaisle/hotaisle-go)
 ├── cmd/release-plan/ # Release version planner
 ├── internal/         # Internal packages
