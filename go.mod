@@ -7,7 +7,7 @@ require (
 	github.com/hotaisle/hotaisle-go v0.1.2
 	github.com/phsym/console-slog v0.3.1
 	github.com/stretchr/testify v1.12.1
-	github.com/urfave/cli/v3 v3.16.2
+	github.com/urfave/cli/v3 v3.17.1
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.62.0
 	golang.org/x/term v0.49.0

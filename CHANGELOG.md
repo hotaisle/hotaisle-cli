@@ -37,6 +37,7 @@
 
 ### Dependencies
 
+- Upgrade `github.com/urfave/cli/v3` to v3.17.1 for flag parsing and shell completion fixes. Refresh SSH and HTTP signing dependencies, including `golang.org/x/crypto` v0.62.0.
 - Require Go 1.27.5 or later, upgrade `github.com/urfave/cli/v3` to v3.15.2, and refresh `golang.org/x/term`, `golang.org/x/sys`, pinned Go development tools, and CodeQL GitHub Actions (`v4.39.7`).
 - Require Go 1.27.4 or later, including the `net/http` security fix for GO-2026-6859.
 - Refresh terminal/system dependencies, pinned development tools, and GitHub Actions to their current stable releases. Include the CodeQL updates proposed by Dependabot.
