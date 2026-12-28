@@ -354,9 +354,10 @@ lsp:
 		exit 1
 	fi
 
-# Validate GitHub Actions workflows and their shell commands
+# Validate workflows, shell commands, and the repository's Actions policy
 workflow-check:
 	{{gobin}}/actionlint
+	{{go}} run ./cmd/check-actions
 
 # Verify breaking-commit analysis and generated migration notes without publishing.
 release-check:
